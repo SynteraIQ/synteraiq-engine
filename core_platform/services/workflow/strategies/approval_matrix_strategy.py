@@ -272,15 +272,20 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         Returns:
             Complete metadata dict with conditional and cross-util fields
         """
-        # Inherit cross-util and conditional metadata from template
+        # Inherit cross-util and conditional metadata from template (and workflow context at runtime)
         template_metadata = template.metadata or {}
+        wctx = workflow_context or {}
+
+        # Resolve cross_util_type: template first, then workflow context (set at submission for this run)
+        cross_util_type = template_metadata.get('cross_util_type') or template_metadata.get('request_type') or wctx.get('cross_util_type')
 
         # Determine if step allows allocation editing based on resolver and cross-util type
         # - SPG (strategic): Can ALWAYS edit allocations (regardless of workflow type)
         # - Source HOD: Can edit allocations ONLY for INTERNAL cross-util (initiator already selected projects)
+        #   For EXTERNAL cross-util, Requesting HOD only has Approve (no Allocate).
         # - Donor HODs: Can NEVER edit allocations (they just approve/reject)
         can_edit = False
-        is_cross_util_step = template_metadata.get('is_cross_util_step', False)
+        is_cross_util_step = template_metadata.get('is_cross_util_step', False) or bool(wctx.get('cross_util_request_id'))
 
         if resolver == 'strategic':
             # SPG can always edit allocations (regardless of cross-util or regular workflow)
@@ -288,8 +293,7 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
         elif is_cross_util_step and resolver == 'source':
             # Source HOD can only edit allocations for INTERNAL cross-util
             # For EXTERNAL, they just approve the request (no allocations exist yet)
-            request_type = template_metadata.get('cross_util_type') or template_metadata.get('request_type')
-            can_edit = (request_type == 'internal')
+            can_edit = (cross_util_type == 'internal')
 
         metadata = {
             'resolver': resolver,
@@ -297,13 +301,13 @@ class ApprovalMatrixStrategy(ApprovalChainStrategy):
             # Inherit conditional logic from template (configuration-driven)
             'conditional': template_metadata.get('conditional', False),
             'when': template_metadata.get('when'),
-            # Inherit cross-util metadata from template (for UI Approve & Allocate dialog)
-            'is_cross_util_step': template_metadata.get('is_cross_util_step', False),
-            'cross_util_request_id': template_metadata.get('cross_util_request_id'),
-            'cross_util_type': template_metadata.get('cross_util_type'),
-            'fiscal_year': template_metadata.get('fiscal_year'),
-            'currency_unit': template_metadata.get('amount_display_unit'),
-            # Conditional allocation editing based on resolver and cross_util_type
+            # Inherit cross-util metadata from template and workflow context (for UI Approve vs Approve & Allocate)
+            'is_cross_util_step': template_metadata.get('is_cross_util_step', False) or bool(wctx.get('cross_util_request_id')),
+            'cross_util_request_id': template_metadata.get('cross_util_request_id') or wctx.get('cross_util_request_id'),
+            'cross_util_type': cross_util_type or template_metadata.get('cross_util_type'),
+            'fiscal_year': template_metadata.get('fiscal_year') or wctx.get('fiscal_year'),
+            'currency_unit': template_metadata.get('amount_display_unit') or wctx.get('cross_util_currency_unit'),
+            # Conditional allocation editing: Source HOD = Allocate only for internal; external = Approve only
             'can_edit_allocations': can_edit,
         }
 
