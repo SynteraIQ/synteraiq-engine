@@ -26,6 +26,7 @@ from core_platform.utils.logging import (
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.capex import AOPProjectRepository, AOPProjectYearRepository
+from core_platform.utils.fiscal_year import get_current_fiscal_year
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
@@ -139,6 +140,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     metadata={"validation_error": True}
                 )
 
+            # Budget type: when unbudgeted, current fiscal year planned must be 0
+            budget_type = (project_data.get('budget_type') or 'budgeted').lower()
+            if budget_type not in ('budgeted', 'unbudgeted'):
+                budget_type = 'budgeted'
+            current_fy = get_current_fiscal_year()
+            year_list = project_data.get('year_allocations') or project_data.get('years') or []
+            if budget_type == 'unbudgeted' and year_list:
+                for y in year_list:
+                    if y.get('fiscal_year') == current_fy:
+                        y['planned'] = 0
+
             # Create project using repository
             project_entity = AOPProject(
                 account_id=account_id,
@@ -158,6 +170,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 location=project_data.get('location'),
                 project_cost=project_data.get('project_cost'),  # NEW: Store project_cost (optional, for reference)
                 fiscal_year=project_data.get('fiscal_year'),
+                budget_type=budget_type,
                 created_by=user_id,
                 updated_by=user_id
             )
@@ -634,7 +647,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List projects with filters using repository pagination.
-        unbudgeted_only: when True, only projects with planned=0 for the given fiscal_year (for unbudgeted proposal dropdown).
+        unbudgeted_only: when True, only projects with budget_type=unbudgeted (for proposal form when category is Unbudgeted).
 
         Args:
             account_id: Account UUID
@@ -914,8 +927,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
 
-            # Extract year_allocations before safe_update (special handling)
-            year_allocations = update_data.pop('year_allocations', None)
+            # Extract year_allocations (or years) before safe_update (special handling)
+            year_allocations = update_data.pop('year_allocations', None) or update_data.pop('years', None)
+            budget_type = (update_data.get('budget_type') or '').lower()
+            if budget_type == 'unbudgeted' and year_allocations:
+                current_fy = get_current_fiscal_year()
+                for y in year_allocations:
+                    if y.get('fiscal_year') == current_fy:
+                        y['planned'] = 0
 
             # Use safe_update from mixin
             result = await self.safe_update(
@@ -940,7 +959,22 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     update_strategy=update_strategy
                 )
 
-                # Recalculate total budget from all years and update persistent field
+            # When budget_type is unbudgeted, ensure current fiscal year has planned=0 (even if no year_allocations in payload)
+            if budget_type == 'unbudgeted':
+                proj = await self._project_repo.get_by_id(project_id, load_relationships=['years'])
+                if proj and proj.years:
+                    current_fy = get_current_fiscal_year()
+                    for year_entity in proj.years:
+                        if year_entity.fiscal_year == current_fy and (year_entity.planned or 0) != 0:
+                            year_entity.planned = Decimal('0')
+                            year_entity.updated_by = user_id
+                            year_entity.updated_at = datetime.utcnow()
+                            await self.session.flush()
+                            logger.info(f"Set current FY {current_fy} planned=0 for unbudgeted project {project_id}")
+                            break
+
+            # Recalculate total budget from all years and update persistent field (after year changes or unbudgeted fix)
+            if year_allocations is not None or budget_type == 'unbudgeted':
                 updated_project = await self._project_repo.get_by_id(
                     project_id,
                     load_relationships=['years']
@@ -964,20 +998,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     )
                     result = updated_project
 
-                    # 🆕 SYNC BUDGET ALLOCATIONS for updated years
-                    # This ensures budget_allocations table stays in sync with year allocations
-                    selected_fiscal_year = update_data.get('fiscal_year')
-                    for year_entity in updated_project.years:
-                        if year_entity.planned and year_entity.planned > 0:
-                            await self._create_budget_allocation_for_project_year(
-                                project=updated_project,
-                                year_entity=year_entity,
-                                user_id=user_id,
-                                selected_fiscal_year=selected_fiscal_year
-                            )
-                    logger.info(
-                        f"Budget allocations synced for project {project_id}"
-                    )
+                    # 🆕 SYNC BUDGET ALLOCATIONS for updated years (only when year_allocations were in payload)
+                    if year_allocations is not None:
+                        selected_fiscal_year = update_data.get('fiscal_year')
+                        for year_entity in updated_project.years:
+                            if year_entity.planned and year_entity.planned > 0:
+                                await self._create_budget_allocation_for_project_year(
+                                    project=updated_project,
+                                    year_entity=year_entity,
+                                    user_id=user_id,
+                                    selected_fiscal_year=selected_fiscal_year
+                                )
+                        logger.info(
+                            f"Budget allocations synced for project {project_id}"
+                        )
 
             # Log successful update with audit trail
             log_audit_trail(

@@ -201,6 +201,7 @@ class AOPMapper(BaseDisplayMapper):
             'status': project.status or 'draft',
             'status_semantic': 'info',  # Default semantic
             'status_label': (project.status or 'draft').replace('_', ' ').title(),
+            'budget_type': getattr(project, 'budget_type', None) or 'budgeted',
             'fiscal_year': project.fiscal_year,
             'created_at': project.created_at,
             'updated_at': project.updated_at,

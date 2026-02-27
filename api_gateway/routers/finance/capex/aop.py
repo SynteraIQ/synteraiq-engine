@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.context_resolver import ResolvedContext, resolve_context
+from api_gateway.contracts.v1.finance.capex.aop import CreateAOPProjectRequest
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
@@ -37,6 +38,52 @@ router = APIRouter(prefix="/playbooks/{playbook_slug}/aop", tags=["AOP"])
 # Projects
 # ============================================================================
 
+@router.post("/projects")
+async def create_project(
+    playbook_slug: str,
+    body: CreateAOPProjectRequest,
+    ctx: ResolvedContext = Depends(resolve_context),
+    _: bool = Depends(PermissionChecker("capex.project.create")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Create a new AOP project with year allocations.
+
+    Request body matches CreateAOPProjectRequest (name, department_id, years, budget_type, etc.).
+    Project number is auto-generated. Year allocations are passed as `years`; service expects `year_allocations` (converted here).
+    """
+    handler = ServiceHandler(session, current_user)
+    try:
+        project_data = body.model_dump()
+        years = project_data.pop("years", [])
+        project_data["year_allocations"] = [y.model_dump() if hasattr(y, "model_dump") else y for y in years]
+        project_data["budget_type"] = body.budget_type
+        result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="create_project",
+            account_id=current_user.account_id,
+            workspace_id=ctx.workspace_id,
+            project_data=project_data,
+            user_id=current_user.id,
+            playbook_id=ctx.playbook_id,
+        )
+        if not result.success:
+            return handler.error_response(message=result.message or "Failed to create project", code="CREATE_FAILED", status_code=400)
+        project = result.data
+        return handler.success_response(
+            data={"project_id": str(project.id), "project_no": project.project_no},
+            message=result.message or "Project created successfully",
+        )
+    except Exception as e:
+        logger.error(f"Create project error: {e}", exc_info=True)
+        return handler.error_response(
+            message=str(e) if str(e) else "Failed to create project",
+            code="CREATE_FAILED",
+            status_code=500,
+        )
+
+
 @router.get("/projects")
 @router.get("/projects/search")  # Alias for backward compatibility
 async def list_projects(
@@ -45,7 +92,7 @@ async def list_projects(
     # Filters
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
     default_to_current_fy: bool = Query(False, description="Auto-filter to current fiscal year if fiscal_year not provided (for proposal form dropdown)"),
-    unbudgeted_only: bool = Query(False, description="When true, only return projects with planned=0 for the fiscal year (unbudgeted projects for proposal dropdown)"),
+    unbudgeted_only: bool = Query(False, description="When true, only return projects with budget_type=unbudgeted (for proposal form when category is Unbudgeted)"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by project type"),

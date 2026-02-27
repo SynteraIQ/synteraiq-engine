@@ -139,16 +139,10 @@ async def run_migrations() -> None:
             env["DATABASE_URL"] = db_url
             logger.info(f"📊 Using database: {db_url}")
 
-        # Find alembic executable
+        # Find alembic: use same Python that's running this app (avoids missing venv/bin/alembic)
         project_root = Path(__file__).parent.parent
-        venv_alembic = project_root / "venv" / "bin" / "alembic"
-
-        if venv_alembic.exists():
-            alembic_cmd = str(venv_alembic)
-            logger.info(f"✅ Found alembic in venv: {alembic_cmd}")
-        else:
-            alembic_cmd = "alembic"
-            logger.info("⚠️  Using system alembic")
+        alembic_cmd = [sys.executable, "-m", "alembic"]
+        logger.info(f"✅ Using alembic via: {' '.join(alembic_cmd)}")
 
         # Check if alembic.ini exists
         alembic_ini = project_root / "alembic.ini"
@@ -186,7 +180,7 @@ async def run_migrations() -> None:
         # Check current migration status
         logger.info("🔍 Checking current migration status...")
         result = subprocess.run(
-            [alembic_cmd, "current"],
+            alembic_cmd + ["current"],
             env=env,
             capture_output=True,
             text=True,
@@ -201,7 +195,7 @@ async def run_migrations() -> None:
         # Run migrations
         logger.info("🔄 Running migrations (alembic upgrade head)...")
         result = subprocess.run(
-            [alembic_cmd, "upgrade", "heads"],
+            alembic_cmd + ["upgrade", "heads"],
             env=env,
             capture_output=True,
             text=True,
@@ -216,7 +210,7 @@ async def run_migrations() -> None:
                         logger.info(f"  📝 {line}")
         else:
             logger.error(f"❌ Migration failed with return code {result.returncode}")
-            logger.error(f"❌ Command: {' '.join([alembic_cmd, 'upgrade', 'head'])}")
+            logger.error(f"❌ Command: {' '.join(alembic_cmd + ['upgrade', 'heads'])}")
             logger.error(f"❌ Working directory: {project_root}")
 
             # Log both stdout and stderr with better formatting

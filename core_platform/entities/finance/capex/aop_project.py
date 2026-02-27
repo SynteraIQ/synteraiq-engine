@@ -53,6 +53,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         Index("ix_aop_projects_department", "department_id"),
         Index("ix_aop_projects_fiscal_year", "fiscal_year"),
         CheckConstraint("fiscal_year IS NULL OR fiscal_year >= 2020", name="ck_aop_project_valid_fiscal_year"),
+        CheckConstraint("budget_type IN ('budgeted', 'unbudgeted')", name="ck_aop_project_budget_type"),
     )
 
     # Department Association
@@ -113,6 +114,15 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         default=0,
         server_default='0',
         comment="Total budget across all years (sum of planned amounts). Auto-calculated when years change, but can be manually updated. Stored for performance (avoids computing sum on every query)."
+    )
+
+    # Budget type: budgeted (has planned budget) or unbudgeted (planned=0 for current year, for unbudgeted proposals)
+    budget_type = Column(
+        String(20),
+        nullable=False,
+        default="budgeted",
+        server_default="budgeted",
+        comment="Budgeted or Unbudgeted project"
     )
 
     # Relationships

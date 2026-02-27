@@ -122,6 +122,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         max_budget: Optional[Decimal] = None,
         fiscal_year: Optional[int] = None,
         unbudgeted_only: bool = False,
+        budget_type: Optional[str] = None,  # 'budgeted' | 'unbudgeted' for explicit filter
         search: Optional[str] = None,
         limit: int = 100,
         offset: int = 0,
@@ -204,10 +205,15 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             ).where(
                 AOPProjectYear.fiscal_year == fiscal_year
             )
-            # Unbudgeted projects: planned = 0 for the fiscal year
-            if unbudgeted_only:
-                stmt = stmt.where(AOPProjectYear.planned == 0)
             stmt = stmt.distinct()
+
+        # Unbudgeted-only: filter by project budget_type (for unbudgeted proposal dropdown)
+        if unbudgeted_only:
+            stmt = stmt.where(AOPProject.budget_type == 'unbudgeted')
+
+        # Budget type filter (budgeted | unbudgeted) - applies at project level
+        if budget_type is not None and budget_type in ('budgeted', 'unbudgeted'):
+            stmt = stmt.where(AOPProject.budget_type == budget_type)
 
         # Budget filter requires joining with years and calculating sum
         if min_budget is not None or max_budget is not None:
@@ -558,7 +564,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             dept_id: Optional department filter
             status: Optional status filter
             fiscal_year: Optional fiscal year (requires join with AOPProjectYear)
-            unbudgeted_only: If True and fiscal_year set, count only projects with planned=0 for that year
+            unbudgeted_only: If True, count only projects with budget_type=unbudgeted
 
         Returns:
             Count of projects
@@ -591,8 +597,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProjectYear,
                 AOPProject.id == AOPProjectYear.project_id
             ).where(AOPProjectYear.fiscal_year == fiscal_year)
-            if unbudgeted_only:
-                stmt = stmt.where(AOPProjectYear.planned == 0)
+        if unbudgeted_only:
+            stmt = stmt.where(AOPProject.budget_type == 'unbudgeted')
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0

@@ -6,7 +6,7 @@ API contracts for AOP project management with year allocations.
 """
 
 from pydantic import Field, field_validator, model_validator
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
@@ -133,6 +133,11 @@ class CreateAOPProjectRequest(BaseRequest):
         description="Project category"
     )
 
+    budget_type: Literal["budgeted", "unbudgeted"] = Field(
+        "budgeted",
+        description="Budgeted or Unbudgeted project",
+    )
+
     # WBS Information
     io_wbs_issued: bool = Field(
         False,
@@ -225,6 +230,11 @@ class UpdateAOPProjectRequest(BaseRequest):
     category: Optional[str] = Field(
         None,
         description="Updated category"
+    )
+
+    budget_type: Optional[Literal["budgeted", "unbudgeted"]] = Field(
+        None,
+        description="Updated budget type (Budgeted or Unbudgeted)"
     )
 
     io_wbs_issued: Optional[bool] = Field(
@@ -376,6 +386,7 @@ class AOPProjectResponse(BaseResponse):
     priority: str = Field(..., description="Priority (p1, p2, p3, p4)")
     category: Optional[str] = Field(None, description="Project category")
     location: Optional[str] = Field(None, description="Project location/site")
+    budget_type: str = Field("budgeted", description="Budgeted or Unbudgeted")
 
     # Project cost (from Excel, optional reference only)
     project_cost: Optional[float] = Field(None, description="Original project cost from Excel (optional, for reference only). Total budget is calculated from sum of planned amounts.")
