@@ -14,7 +14,7 @@ import logging
 
 from temporalio import activity
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update
+from sqlalchemy import and_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from core_platform.db.async_session import get_async_session
@@ -1000,14 +1000,30 @@ async def record_workflow_completed(params: Dict[str, Any]) -> Dict[str, Any]:
                 f"🔍 [RECORD-COMPLETION] ─────────────────────────────────────────────────────────────"
             )
 
-            # Extract approved_amount from outputs (final approver may have set it)
+            # Extract approved_amount only from the final approval step's output (outputs keyed by step_definition_id)
             approved_amount = None
             outputs = params.get("outputs", {})
-            if isinstance(outputs, dict):
-                for step_out in outputs.values():
+            if isinstance(outputs, dict) and outputs:
+                stmt_final = (
+                    select(StepRun.step_definition_id)
+                    .where(
+                        and_(
+                            StepRun.workflow_run_id == workflow_run_id,
+                            StepRun.step_type == "approval"
+                        )
+                    )
+                    .order_by(StepRun.sequence.desc())
+                    .limit(1)
+                )
+                result_final = await session.execute(stmt_final)
+                final_step_definition_id = result_final.scalar_one_or_none()
+                if final_step_definition_id is not None:
+                    step_out = outputs.get(str(final_step_definition_id))
                     if isinstance(step_out, dict) and step_out.get("approved_amount") is not None:
                         approved_amount = step_out.get("approved_amount")
-                        break  # Use last non-null (final approver)
+                        logger.info(
+                            f"🔍 [RECORD-COMPLETION] approved_amount={approved_amount} from final approval step {final_step_definition_id}"
+                        )
 
             # Notify entity about workflow completion
             await _handle_entity_workflow_lifecycle_event(

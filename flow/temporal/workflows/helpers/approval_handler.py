@@ -162,7 +162,8 @@ async def wait_for_approval_decision(
                 workflow_state.outputs[step.id]["project_selections"] = decision.project_selections
                 workflow.logger.info(f"💰 Project selections received: {len(decision.project_selections)} projects")
 
-            # Store approved_amount if provided (final approver only - if differs from requested, triggers linked workflow)
+            # Store approved_amount when provided. Only the final approval step's value is used at
+            # workflow completion (see record_workflow_completed in workflow_persistence.py).
             if decision.approved_amount is not None:
                 workflow_state.outputs[step.id]["approved_amount"] = decision.approved_amount
                 workflow.logger.info(f"💰 Approved amount override: {decision.approved_amount}")
@@ -316,6 +317,8 @@ async def wait_for_approval_decision(
                     "comment": decision.comment,
                     "decided_at": decision.decided_at.isoformat() if hasattr(decision.decided_at, 'isoformat') else str(decision.decided_at)
                 })
+                if decision.approved_amount is not None:
+                    workflow_state.outputs[step.id]["approved_amount"] = decision.approved_amount
 
             # Exit loop when we have a final decision (approved/rejected)
             if decision.decision in ["approved", "rejected"]:
