@@ -135,6 +135,13 @@ class Settings(BaseSettings):
     LDAP_DIRECT_BIND_TEMPLATE: Optional[str] = os.getenv("LDAP_DIRECT_BIND_TEMPLATE")  # e.g. {username}@gmrgroup.int
     LDAP_CONNECT_TIMEOUT: int = int(os.getenv("LDAP_CONNECT_TIMEOUT", "10"))
     LDAP_RECEIVE_TIMEOUT: int = int(os.getenv("LDAP_RECEIVE_TIMEOUT", "10"))
+    # LDAP via external HTTP API (e.g. GHIAL LDAP gateway)
+    LDAP_USE_EXTERNAL_API: bool = os.getenv("LDAP_USE_EXTERNAL_API", "false").lower() == "true"
+    LDAP_EXTERNAL_API_URL: Optional[str] = os.getenv(
+        "LDAP_EXTERNAL_API_URL",
+        "https://ghialpaxloads.ghialapps.in/LDAPAcessHUB/api/login"
+    )
+    LDAP_EXTERNAL_API_TIMEOUT: int = int(os.getenv("LDAP_EXTERNAL_API_TIMEOUT", "10"))
 
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"

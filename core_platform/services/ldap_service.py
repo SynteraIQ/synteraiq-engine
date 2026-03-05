@@ -1,9 +1,10 @@
 """
 LDAP Authentication Service
 
-Verifies user credentials against an LDAP/AD directory using ldap3.
-Supports direct bind (userPrincipalName-style) or search-then-bind.
-Returns user attributes (email, first_name, last_name) for provisioning/lookup.
+Verifies user credentials against an LDAP/AD directory using ldap3, or via an
+external HTTP API (e.g. GHIAL LDAP gateway). Supports direct bind (userPrincipalName-style)
+or search-then-bind for ldap3. Returns user attributes (email, first_name, last_name)
+for provisioning/lookup.
 """
 
 from __future__ import annotations
@@ -16,10 +17,22 @@ from core_platform.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _is_external_api_configured() -> bool:
+    """Return True if LDAP auth is enabled and external API mode is configured."""
+    if not getattr(settings, "LDAP_AUTH_ENABLED", False):
+        return False
+    if not getattr(settings, "LDAP_USE_EXTERNAL_API", False):
+        return False
+    url = getattr(settings, "LDAP_EXTERNAL_API_URL", None)
+    return bool(url and url.strip())
+
+
 def _is_ldap_configured() -> bool:
     """Return True if LDAP auth is enabled and required settings are present."""
     if not getattr(settings, "LDAP_AUTH_ENABLED", False):
         return False
+    if _is_external_api_configured():
+        return True
     uri = getattr(settings, "LDAP_SERVER_URI", None)
     base_dn = getattr(settings, "LDAP_BASE_DN", None)
     if not uri or not base_dn:
@@ -31,6 +44,57 @@ def _is_ldap_configured() -> bool:
     bind_dn = getattr(settings, "LDAP_BIND_DN", None)
     search_filter = getattr(settings, "LDAP_USER_SEARCH_FILTER", None)
     return bool(bind_dn and search_filter and "{username}" in (search_filter or ""))
+
+
+def _verify_via_external_api(identifier: str, password: str) -> Optional[Dict[str, Any]]:
+    """
+    Verify identifier/password via external LDAP gateway HTTP API (GET with query params).
+    Returns same shape as ldap3 path: { email, first_name?, last_name?, display_name? }.
+    """
+    url = getattr(settings, "LDAP_EXTERNAL_API_URL", "").strip()
+    timeout = getattr(settings, "LDAP_EXTERNAL_API_TIMEOUT", 10)
+    if not url:
+        return None
+    try:
+        import httpx
+    except ImportError:
+        logger.warning("httpx not available for LDAP external API")
+        return None
+    try:
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.get(
+                url,
+                params={"username": identifier, "password": password},
+            )
+        if resp.status_code < 200 or resp.status_code >= 300:
+            logger.debug("LDAP external API returned non-2xx for identifier=%s", identifier[:3] + "***")
+            return None
+        data = resp.json() if resp.content else {}
+        if not isinstance(data, dict):
+            data = {}
+        email = (
+            data.get("email") or data.get("mail") or data.get("username")
+            or (data.get("user", {}).get("email") if isinstance(data.get("user"), dict) else None)
+            or identifier
+        )
+        first_name = (
+            data.get("first_name") or data.get("firstName") or data.get("givenName")
+            or (data.get("user", {}).get("first_name") if isinstance(data.get("user"), dict) else None)
+        )
+        last_name = (
+            data.get("last_name") or data.get("lastName") or data.get("sn")
+            or (data.get("user", {}).get("last_name") if isinstance(data.get("user"), dict) else None)
+        )
+        if isinstance(email, str):
+            email = email.strip() or identifier
+        else:
+            email = str(identifier)
+        fn = (first_name.strip() if isinstance(first_name, str) and first_name else None) or None
+        ln = (last_name.strip() if isinstance(last_name, str) and last_name else None) or None
+        return _attrs_from_identifier(email, fn, ln, identifier)
+    except Exception as e:
+        logger.debug("LDAP external API failed: %s", e)
+        return None
 
 
 def verify_credentials(identifier: str, password: str) -> Optional[Dict[str, Any]]:
@@ -50,6 +114,9 @@ def verify_credentials(identifier: str, password: str) -> Optional[Dict[str, Any
 
     if not identifier or not password:
         return None
+
+    if _is_external_api_configured():
+        return _verify_via_external_api(identifier, password)
 
     try:
         import ldap3

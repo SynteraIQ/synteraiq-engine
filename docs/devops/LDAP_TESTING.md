@@ -22,10 +22,36 @@ All LDAP settings are read from environment variables. Add these to `.env` or do
 | `LDAP_USER_ATTRIBUTE_LAST_NAME` | Optional | Attribute for last name (default: `sn`) |
 | `LDAP_CONNECT_TIMEOUT` | Optional | Connect timeout in seconds (default: `10`) |
 | `LDAP_RECEIVE_TIMEOUT` | Optional | Receive timeout in seconds (default: `10`) |
+| `LDAP_USE_EXTERNAL_API` | For API mode | Set to `true` to use an external LDAP gateway HTTP API instead of direct ldap3 |
+| `LDAP_EXTERNAL_API_URL` | For API mode | URL of the login API (default: GHIAL LDAP gateway URL) |
+| `LDAP_EXTERNAL_API_TIMEOUT` | Optional | HTTP timeout in seconds (default: `10`) |
 
 ---
 
 ## Authentication Modes
+
+### 0. LDAP via external HTTP API
+
+Credential verification is done by calling an external HTTP API (e.g. GHIAL LDAP gateway) with GET and query params `username` and `password`. The login field is sent as `username` and can be **email or employee ID** (validation is relaxed when this mode is on).
+
+**Required env:**
+- `LDAP_AUTH_ENABLED=true`
+- `LDAP_USE_EXTERNAL_API=true`
+- `LDAP_EXTERNAL_API_URL` (optional; has a default)
+
+**Example .env:**
+```bash
+LDAP_AUTH_ENABLED=true
+LDAP_USE_EXTERNAL_API=true
+LDAP_EXTERNAL_API_URL=https://ghialpaxloads.ghialapps.in/LDAPAcessHUB/api/login
+LDAP_EXTERNAL_API_TIMEOUT=10
+```
+
+Users can sign in with either email or employee ID in the same login field. Ensure users are provisioned in the app (with matching email/identifier) before login.
+
+---
+
+## Authentication Modes (direct ldap3)
 
 ### 1. Direct Bind (userPrincipalName style)
 
@@ -144,7 +170,8 @@ curl -X POST https://3.110.126.182/api/v1/auth/login \
 | Connection timeout | Firewall, wrong host/port, TLS required | Verify `LDAP_SERVER_URI` (use `ldaps://` for 636), network access |
 | Bind failed | Wrong credentials, wrong bind DN template | Check `LDAP_DIRECT_BIND_TEMPLATE` format (e.g. `{username}@domain`) or service account |
 | User not found | Search filter or base DN incorrect | Adjust `LDAP_USER_SEARCH_FILTER` and `LDAP_BASE_DN`; verify attribute names |
-| ldap3 not available | Missing dependency | Run `pip install ldap3` |
+| ldap3 not available | Missing dependency | Run `pip install ldap3` (not needed when using external API) |
+| External API non-2xx / timeout | Wrong URL, network, or invalid credentials | Check `LDAP_EXTERNAL_API_URL`, network/firewall; ensure httpx is installed |
 
 ---
 
