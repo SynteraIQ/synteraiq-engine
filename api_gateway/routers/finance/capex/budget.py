@@ -608,8 +608,12 @@ async def sync_budget_from_aop(
 
         # Perform sync
         from core_platform.services.finance.capex.budget.mutation_service import BudgetMutationService
+        from core_platform.services.finance.capex.budget.project_port_adapter import AOPProjectPortAdapter
 
-        budget_mutation_service = BudgetMutationService(session)
+        budget_mutation_service = BudgetMutationService(
+            session,
+            project_service=AOPProjectPortAdapter(session)
+        )
 
         await budget_mutation_service.sync_budget_allocation_from_aop(
             aop_project_id=project_id,

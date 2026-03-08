@@ -193,7 +193,7 @@ async def get_user(
         handler.not_found("User", user_id)
 
     return handler.success_response(
-        data=transform_user_entity_to_response(result),
+        data=UserMapper.to_response_dict(result),
         message="User details retrieved successfully"
     )
 
@@ -298,7 +298,7 @@ async def update_user(
         handler.not_found("User", user_id)
 
     return handler.success_response(
-        data=transform_user_entity_to_response(result),
+        data=UserMapper.to_response_dict(result),
         message="User updated successfully"
     )
 
