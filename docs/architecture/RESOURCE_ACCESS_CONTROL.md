@@ -330,6 +330,12 @@ async def check_complete_access(
                 reason=f"No access to department: {resource_context['department_id']}"
             )
 
+    # 3b. Budget APIs and department membership (implemented)
+    # CapEx budget endpoints (allocations, movements, projects/available, etc.) enforce department
+    # access via UserContextService.get_user_accessible_departments(user_id). Non-admin users are
+    # restricted to departments they belong to (department_memberships); admins see all. See
+    # USER_MEMBERSHIP_MODEL.md and WORKSPACE_VS_DEPARTMENT.md ("Department-Based Budget Access").
+
     # 4. Check Workflow Access (Can user use this workflow?)
     if resource_context.get("workflow_id"):
         has_workflow_access = await check_workflow_access(

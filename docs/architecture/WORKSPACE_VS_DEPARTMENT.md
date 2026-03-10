@@ -260,16 +260,25 @@ Create Proposal:
 └─────────────────────────────────────┘
 ```
 
-### 3. Budget Dashboard (No Workspace Filter)
-```
-Budget Overview (FY2025):
-┌─────────────────────────────────────┐
-│ Marketing:    ₹20L / ₹50L (40%)    │  ← All departments visible
-│ IT:           ₹75L / ₹100L (75%)   │     regardless of workspace
-│ Operations:   ₹10L / ₹30L (33%)    │
-│ HR:           ₹5L / ₹15L (33%)     │
-└─────────────────────────────────────┘
-```
+### 3. Budget Dashboard (Department-Based Access)
+- **Admins**: See all departments' budget (no department filter).
+- **Non-admin users**: Budget data is scoped by **department membership**. Users see only their departments; approvers with multiple department memberships get a consolidated view across those departments.
+- Landing page and Budget view default the department filter from the user's accessible departments (single dept → that dept; multi dept → "My departments"; admin → "All").
+
+---
+
+## Department-Based Budget Access
+
+Budget visibility is driven by **department membership** (`department_memberships`):
+
+| User type | Budget visibility |
+|----------|-------------------|
+| Admin (e.g. system.admin) | All departments |
+| User with 1 department | That department only |
+| User with N departments | Consolidated view across those N departments |
+| User with 0 departments | No budget data (or empty result) |
+
+APIs enforce this via `UserContextService.get_user_accessible_departments(user_id)`. The auth `/me` response includes `accessible_department_ids` for the frontend.
 
 ---
 
@@ -287,7 +296,7 @@ Budget Overview (FY2025):
 - **Budget tracking** - financial categorization
 - **Knowledge organization** - document categorization
 - Users **optionally assigned** → `department_memberships`
-- **No data filtering** - all visible (transparency)
+- **Budget dashboard access** - non-admin users see only their departments' budget data; multi-department users get a consolidated view (see "Department-Based Budget Access" above)
 - Proposals **tagged** with department (for budget)
 - Documents **tagged** with department (for organization)
 - Example: "Marketing", "IT", "Operations"

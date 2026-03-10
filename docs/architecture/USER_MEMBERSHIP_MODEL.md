@@ -467,8 +467,14 @@ async def can_create_proposal(
 1. User has AccountMembership? → Tenant access
 2. User has WorkspaceMembership? → Data access
 3. User has Permission? → Action allowed
-4. Department membership? → Optional context (no impact on access)
+4. Department membership? → Drives budget dashboard access (see below)
 ```
+
+### Department membership and budget access
+- **Budget dashboards** (CapEx budget allocations, movements, project budget) are scoped by department membership for non-admin users.
+- Admins (e.g. `system.admin`) see all departments.
+- Users with one or more department memberships see only those departments' budget data; users with multiple departments get a consolidated view.
+- `UserContextService.get_user_accessible_departments(user_id)` returns the list of department IDs; empty list means admin (full visibility).
 
 ### Data Query:
 ```sql

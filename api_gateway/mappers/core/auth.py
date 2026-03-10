@@ -7,7 +7,7 @@ Following the architecture pattern:
 - No business logic, only transformation
 """
 
-from typing import Any, Dict, Optional, Type
+from typing import Any, Dict, List, Optional, Type
 from uuid import UUID
 from datetime import datetime
 
@@ -108,16 +108,16 @@ class AuthMapper:
 
     @staticmethod
     def to_user_info_response(
-        current_user: Any
+        current_user: Any,
+        accessible_department_ids: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """
-        Transform user info to response dictionary
+        Transform user info to response dictionary.
+
         Args:
             current_user: CurrentUser object
-            user_info: User info from service
-            default_workspace_id: User's default workspace ID
-            roles: List of user roles
-            account_info: Account information
+            accessible_department_ids: List of department UUIDs the user can access (from department_memberships).
+                Empty list = admin sees all; non-empty = restrict budget/data to these departments.
 
         Returns:
             Dictionary with user info response data
@@ -137,6 +137,8 @@ class AuthMapper:
             # RBAC - Include roles and permissions from current_user
             "roles": getattr(current_user, 'roles', []),
             "permissions": getattr(current_user, 'permissions', []),
+            # Department-based budget access (empty = admin sees all)
+            "accessible_department_ids": accessible_department_ids if accessible_department_ids is not None else [],
             # Account settings for UI formatting
             "account_settings": {
                 "currency": current_user.account_currency,

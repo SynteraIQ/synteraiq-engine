@@ -812,6 +812,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
         is_active: Optional[bool] = None,
         aop_project_id: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         search: Optional[str] = None,
         sort_by: str = "created_at",
         sort_order: str = "desc",
@@ -831,7 +832,8 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             budget_type: Filter by budget type
             is_active: Filter by active status
             aop_project_id: Filter by AOP project
-            department_id: Filter by department
+            department_id: Filter by single department
+            department_ids: Filter by multiple departments (consolidated view)
             search: Search by project_no, project_name, or department_name
             sort_by: Field to sort by
             sort_order: Sort direction ('asc' or 'desc')
@@ -863,7 +865,9 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             filters.append(BudgetAllocation.is_active == is_active)
         if aop_project_id:
             filters.append(BudgetAllocation.aop_project_id == aop_project_id)
-        if department_id:
+        if department_ids:
+            filters.append(BudgetAllocation.department_id.in_(department_ids))
+        elif department_id:
             filters.append(BudgetAllocation.department_id == department_id)
 
         # Build base query with outer joins for search

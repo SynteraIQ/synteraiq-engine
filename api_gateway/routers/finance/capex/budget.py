@@ -21,6 +21,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
+from core_platform.services.core.user_context_service import UserContextService
 from core_platform.services.finance.capex import BudgetQueryService, AOPProjectService
 from core_platform.utils.fiscal_year import get_current_fiscal_year
 from core_platform.exceptions.business import ValidationException
@@ -56,6 +57,14 @@ async def check_budget_availability(
     # Default to current fiscal year if not provided
     if fiscal_year is None:
         fiscal_year = get_current_fiscal_year()
+
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids and department_id not in accessible_dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this department"
+        )
 
     handler = ServiceHandler(session, current_user)
 
@@ -108,15 +117,38 @@ async def search_budget_allocations(
     If fiscal_year is not provided, returns ALL fiscal years aggregated by project,
     with total_budget across all years + per-year breakdown in 'years' object.
     If fiscal_year is provided, filters to that specific year only.
+
+    Department access: non-admin users are restricted to their department memberships.
+    Admin (empty accessible_departments) sees all. Non-admin with department_id param must
+    have access to that department; otherwise results are scoped to accessible_departments.
     """
     handler = ServiceHandler(session, current_user)
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
+    # Enforce department access: admin sees all; non-admin restricted to accessible departments
+    effective_department_id = department_id
+    effective_department_ids = None
+    if accessible_dept_ids:
+        if department_id:
+            if department_id not in accessible_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have access to this department"
+                )
+            effective_department_id = department_id
+        else:
+            effective_department_ids = accessible_dept_ids
+            effective_department_id = None
+    # else: admin (empty list) - no restriction, use request params as-is
 
     service_result = await handler.execute_service(
         service_class=BudgetQueryService,
         method_name="list_budget_allocations",
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,  # None = all years aggregated, specific year = filter
-        department_id=department_id,
+        department_id=effective_department_id,
+        department_ids=effective_department_ids,
         budget_type=budget_type or "capex",
         search=search,
         page=page,
@@ -171,12 +203,12 @@ async def search_budget_allocations(
 async def get_budget_allocation(
     playbook_slug: str,
     allocation_id: UUID,
-    # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
     Get detailed information about a specific budget allocation.
+    Non-admin users may only view allocations for their accessible departments.
     """
     handler = ServiceHandler(session, current_user)
 
@@ -198,6 +230,18 @@ async def get_budget_allocation(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "FETCH_ERROR"
         )
+
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids:
+        alloc_dept = service_result.data.get("department_id")
+        if alloc_dept:
+            alloc_dept_uuid = UUID(str(alloc_dept)) if isinstance(alloc_dept, str) else alloc_dept
+            if alloc_dept_uuid not in accessible_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have access to this allocation"
+                )
 
     return handler.success_response(
         data=service_result.data,
@@ -225,7 +269,16 @@ async def list_budget_movements(
 ) -> Dict[str, Any]:
     """
     Get complete audit trail of budget movements.
+    Non-admin users may only filter by departments they have access to.
     """
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids and department_id is not None and department_id not in accessible_dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this department"
+        )
+
     handler = ServiceHandler(session, current_user)
 
     service_result = await handler.execute_service(
@@ -310,13 +363,29 @@ async def get_projects_with_available_budget(
 
     Used for cross-utilization to select donor projects.
     Returns projects that have budget available to allocate with display fields.
+    Non-admin users are restricted to their accessible departments.
     """
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    effective_department_id = department_id
+    if accessible_dept_ids:
+        if department_id is not None:
+            if department_id not in accessible_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have access to this department"
+                )
+        else:
+            # Non-admin with no filter: restrict to first department or pass list if service supports it
+            # AOPProjectService.get_projects_with_budget accepts single department_id; call per dept or pass None for "all my depts"
+            # For "all my depts" we pass None and filter results by accessible_dept_ids in memory, or service could accept department_ids
+            effective_department_id = None  # Will filter results to accessible depts below if needed
     handler = ServiceHandler(session, current_user)
 
     logger.info(
         f"Fetching projects with available budget\n"
         f"  Fiscal Year: {fiscal_year}\n"
-        f"  Department: {department_id or 'All'}\n"
+        f"  Department: {effective_department_id or 'All'}\n"
         f"  Min Available: {current_user.currency_symbol}{min_available}"
     )
 
@@ -330,7 +399,7 @@ async def get_projects_with_available_budget(
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
-        department_id=department_id,
+        department_id=effective_department_id,
         min_available=min_available
     )
 
@@ -343,6 +412,9 @@ async def get_projects_with_available_budget(
     # Mapper adds display fields (presentation logic)
     # Service returns projects list directly in result.data
     projects = result.data if isinstance(result.data, list) else []
+    if accessible_dept_ids and effective_department_id is None:
+        accessible_set = {str(d) for d in accessible_dept_ids}
+        projects = [p for p in projects if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     currency = 'INR'  # TODO: Get currency from workspace settings
     formatted_projects = AOPMapper.to_projects_with_budget_response(projects, currency)
 
@@ -369,41 +441,39 @@ async def get_projects_with_available_budget_grouped(
     - SPG: All departments (grouped)
 
     Automatically excludes projects with zero available budget.
-
-    Returns:
-        {
-            "departments": [
-                {
-                    "id": "dept-uuid",
-                    "name": "Marketing",
-                    "code": "MKT",
-                    "total_available": 500000,
-                    "total_available_display": "₹5.0L",
-                    "projects": [...]
-                }
-            ]
-        }
+    Non-admin users are restricted to their accessible departments.
     """
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    effective_department_id = department_id
+    if accessible_dept_ids:
+        if department_id is not None:
+            if department_id not in accessible_dept_ids:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You do not have access to this department"
+                )
+        else:
+            effective_department_id = None
     handler = ServiceHandler(session, current_user)
 
     logger.info(
         f"Fetching grouped projects with available budget\n"
         f"  Fiscal Year: {fiscal_year}\n"
-        f"  Department: {department_id or 'All'}\n"
+        f"  Department: {effective_department_id or 'All'}\n"
         f"  Min Available: {current_user.currency_symbol}{min_available}"
     )
 
     from core_platform.services.finance.capex import AOPProjectService
     from collections import defaultdict
 
-    # Use service to get projects with budget (same as /projects/available endpoint)
     result = await handler.execute_service(
         service_class=AOPProjectService,
         method_name="get_projects_with_budget",
         account_id=current_user.account_id,
         workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
-        department_id=department_id,
+        department_id=effective_department_id,
         min_available=min_available
     )
 
@@ -415,6 +485,9 @@ async def get_projects_with_available_budget_grouped(
 
     # Group projects by department
     projects_list = result.data if isinstance(result.data, list) else []
+    if accessible_dept_ids and effective_department_id is None:
+        accessible_set = {str(d) for d in accessible_dept_ids}
+        projects_list = [p for p in projects_list if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     dept_groups = defaultdict(list)
 
     for project in projects_list:
@@ -478,10 +551,18 @@ async def get_project_budget(
     - Multiple projects: ?department_id=xxx or ?category=budgeted
     - Always includes current fiscal year data
     - Uses AOPProjectYear as source of truth (planned - allocated - reserved = available)
+    Non-admin users may only filter by departments they have access to.
     """
-    # Default to current fiscal year if not provided
     if fiscal_year is None:
         fiscal_year = get_current_fiscal_year()
+
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids and department_id is not None and department_id not in accessible_dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this department"
+        )
 
     handler = ServiceHandler(session, current_user)
 

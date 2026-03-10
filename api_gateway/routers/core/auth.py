@@ -41,6 +41,7 @@ from core_platform.db.async_session import get_async_session
 
 from core_platform.services.auth_service import AuthService
 from core_platform.services.core.user_service import UserService
+from core_platform.services.core.user_context_service import UserContextService
 from core_platform.services.azure_sso_service import AzureSSOService
 from core_platform.exceptions.business import (
     AuthenticationException,
@@ -270,19 +271,44 @@ async def get_current_user_info(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get current user information
+    Get current user information.
 
-    Returns user profile, account memberships, and IQ modules catalog.
+    Returns user profile, account memberships, accessible_department_ids (for budget access),
+    and IQ modules catalog.
     """
-    # Use mapper for transformation
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    accessible_department_ids = [str(did) for did in accessible_dept_ids]
+
     response_data = AuthMapper.to_user_info_response(
-        current_user=current_user
+        current_user=current_user,
+        accessible_department_ids=accessible_department_ids,
     )
     handler = ServiceHandler(session, current_user)
 
     return handler.success_response(
         data=response_data,
         message="User information retrieved successfully"
+    )
+
+
+@router.get("/me/accessible-departments")
+async def get_current_user_accessible_departments(
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session)
+) -> Dict[str, Any]:
+    """
+    Get department IDs the current user can access (from department membership).
+
+    Empty list = admin sees all departments. Non-empty = restrict budget/data to these departments.
+    """
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    department_ids = [str(did) for did in accessible_dept_ids]
+    handler = ServiceHandler(session, current_user)
+    return handler.success_response(
+        data={"department_ids": department_ids},
+        message="Accessible departments retrieved successfully"
     )
 
 

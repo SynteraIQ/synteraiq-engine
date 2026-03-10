@@ -71,6 +71,7 @@ class BudgetQueryService(BaseService):
         account_id: UUID,
         fiscal_year: Optional[int] = None,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         budget_type: str = "capex",
         search: Optional[str] = None,
         page: int = 1,
@@ -90,6 +91,7 @@ class BudgetQueryService(BaseService):
                     "fiscal_year": fiscal_year,
                     "fetch_all_years": fetch_all_years,
                     "department_id": str(department_id) if department_id else None,
+                    "department_ids_count": len(department_ids) if department_ids else 0,
                     "budget_type": budget_type,
                     "search": search,
                     "page": page,
@@ -98,12 +100,14 @@ class BudgetQueryService(BaseService):
             )
 
             # Fetch ALL allocations matching filters (without fiscal_year filter if fetching all years)
+            # Use department_ids for multi-dept consolidated view, else single department_id
             all_allocations, _ = await self._budget_repo.list_by_filters(
                 account_id=account_id,
                 fiscal_year=fiscal_year,  # None = all years, specific year = filter
                 budget_type=budget_type,
                 is_active=True,
-                entity_id=department_id,
+                department_id=department_id,
+                department_ids=department_ids,
                 search=search,
                 limit=10000,  # High limit to get all matching records
                 offset=0,
