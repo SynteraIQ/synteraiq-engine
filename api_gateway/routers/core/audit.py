@@ -20,7 +20,10 @@ from core_platform.serializers.audit import AuditEventCSVSerializer, AuditEventJ
 from core_platform.utils.logging import get_logger
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.service_handler import ServiceHandler
+from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.mappers.audit.audit_event import AuditEventMapper
+from core_platform.services.audit.version_service import VersionService
 
 logger = get_logger(__name__)
 
@@ -73,6 +76,178 @@ async def build_user_lookup(events: List[AuditEvent], session: AsyncSession) -> 
             user_lookup[str(actor_id)] = user.full_name or user.email
 
     return user_lookup
+
+
+# ============================================================================
+# Version History (entity audit tables; requires audit.read)
+# ============================================================================
+
+@router.get("/entity/{entity_type}/entities-with-versions")
+async def list_entities_with_versions(
+    entity_type: str,
+    limit: int = Query(50, ge=1, le=200, description="Page size"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+    _: bool = Depends(PermissionChecker("audit.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """List entities that have version history, with latest version per entity (for list-by-type UX). Requires audit.read."""
+    handler = ServiceHandler(session, current_user)
+    service_result = await handler.execute_service(
+        service_class=VersionService,
+        method_name="list_entities_with_versions",
+        entity_type=entity_type,
+        account_id=current_user.account_id,
+        limit=limit,
+        offset=offset
+    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "QUERY_ERROR"
+        )
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "total": service_result.data.get("total", 0)
+            }
+        }
+    )
+
+
+@router.get("/entity/{entity_type}/{entity_id}/versions/compare")
+async def compare_entity_versions(
+    entity_type: str,
+    entity_id: UUID,
+    version_a: int = Query(..., ge=1, description="First version number (1-based)"),
+    version_b: int = Query(..., ge=1, description="Second version number (1-based)"),
+    _: bool = Depends(PermissionChecker("audit.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """Compare two versions of an entity (field-level diff). Requires audit.read."""
+    handler = ServiceHandler(session, current_user)
+    service_result = await handler.execute_service(
+        service_class=VersionService,
+        method_name="compare_versions",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        version_a=version_a,
+        version_b=version_b,
+        account_id=current_user.account_id
+    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "QUERY_ERROR"
+        )
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/entity/{entity_type}/{entity_id}/versions/by-number/{version_number}")
+async def get_entity_version_by_number(
+    entity_type: str,
+    entity_id: UUID,
+    version_number: int,
+    _: bool = Depends(PermissionChecker("audit.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """Get snapshot of an entity at a specific version (by 1-based version number). Requires audit.read."""
+    handler = ServiceHandler(session, current_user)
+    service_result = await handler.execute_service(
+        service_class=VersionService,
+        method_name="get_version_snapshot",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        version_number=version_number,
+        account_id=current_user.account_id
+    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "QUERY_ERROR"
+        )
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/entity/{entity_type}/{entity_id}/versions/{version_id}")
+async def get_entity_version_by_id(
+    entity_type: str,
+    entity_id: UUID,
+    version_id: UUID,
+    _: bool = Depends(PermissionChecker("audit.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """Get snapshot of an entity at a specific version (by version_id = audit row id). Requires audit.read."""
+    handler = ServiceHandler(session, current_user)
+    service_result = await handler.execute_service(
+        service_class=VersionService,
+        method_name="get_version_snapshot",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        version_id=version_id,
+        account_id=current_user.account_id
+    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "QUERY_ERROR"
+        )
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message
+    )
+
+
+@router.get("/entity/{entity_type}/{entity_id}/versions")
+async def list_entity_versions(
+    entity_type: str,
+    entity_id: UUID,
+    limit: int = Query(100, ge=1, le=1000, description="Maximum versions to return"),
+    offset: int = Query(0, ge=0, description="Pagination offset"),
+    _: bool = Depends(PermissionChecker("audit.read")),
+    session: AsyncSession = Depends(get_async_session),
+    current_user: CurrentUser = Depends(get_current_user)
+):
+    """List versions for an entity (oldest first), with version_number 1-based. Requires audit.read."""
+    handler = ServiceHandler(session, current_user)
+    service_result = await handler.execute_service(
+        service_class=VersionService,
+        method_name="list_versions",
+        entity_type=entity_type,
+        entity_id=entity_id,
+        account_id=current_user.account_id,
+        limit=limit,
+        offset=offset
+    )
+    if not service_result.success:
+        handler.error_response(
+            message=service_result.message,
+            code=service_result.errors[0] if service_result.errors else "QUERY_ERROR"
+        )
+    return handler.success_response(
+        data=service_result.data,
+        message=service_result.message,
+        meta={
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "total": service_result.data.get("total", 0)
+            }
+        }
+    )
 
 
 @router.get("/entity/{entity_type}/{entity_id}/history")

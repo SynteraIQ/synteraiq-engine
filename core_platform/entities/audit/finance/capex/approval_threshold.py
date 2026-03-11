@@ -8,7 +8,7 @@ Critical for compliance and understanding approval routing changes.
 from typing import Optional, Dict, Any, List
 from uuid import UUID as UUID_TYPE
 from decimal import Decimal
-from sqlalchemy import String, Text, ForeignKey, Index, Integer, DECIMAL
+from sqlalchemy import String, Text, ForeignKey, Index, Integer, DECIMAL, Column, JSON
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -290,15 +290,7 @@ class ApprovalThresholdAudit(BaseAuditLog):
         backref="audit_logs"
     )
 
-    performer = relationship(
-        "User",
-        foreign_keys=[performed_by]
-    )
-
-    approver = relationship(
-        "User",
-        foreign_keys=[approved_by]
-    )
+    # performer / approver not mapped: performed_by has no DB FK; avoid mapper issues.
 
     # ========== Properties ==========
     @property

@@ -6,7 +6,8 @@ Provides only essential workspace and membership operations.
 
 from __future__ import annotations
 from typing import Optional, List, Dict, Any, TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
@@ -36,6 +37,40 @@ class WorkspaceService(BaseService):
     def get_service_name(self) -> str:
         """Get service name for logging."""
         return "WorkspaceService"
+
+    async def _write_workspace_entity_audit(
+        self,
+        session: AsyncSession,
+        workspace: Any,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to workspace_audit_logs for Version History."""
+        from core_platform.entities.audit.core.workspace import WorkspaceAuditLog
+
+        def _snapshot(w: Any) -> Dict[str, Any]:
+            return {
+                "id": str(w.id),
+                "name": getattr(w, "name", None),
+                "slug": getattr(w, "slug", None),
+                "description": getattr(w, "description", None),
+                "account_id": str(w.account_id) if getattr(w, "account_id", None) else None,
+                "type": getattr(w, "type", None),
+                "is_default": getattr(w, "is_default", None),
+            }
+
+        audit = WorkspaceAuditLog(
+            id=uuid4(),
+            entity_id=workspace.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(workspace),
+            workspace_slug=getattr(workspace, "slug", None),
+            workspace_name=getattr(workspace, "name", None),
+            account_id=getattr(workspace, "account_id", None),
+        )
+        session.add(audit)
 
     async def _get_workspace_repo(self) -> 'WorkspaceRepository':
         if not self._workspace_repo:
@@ -151,6 +186,17 @@ class WorkspaceService(BaseService):
 
             # Store entity reference for audit (audit decorator will access this)
             self._last_entity = created_workspace
+
+            # Write to entity audit table (workspace_audit_logs) for Version History
+            try:
+                await self._write_workspace_entity_audit(
+                    session=self.session,
+                    workspace=created_workspace,
+                    action="create",
+                    performed_by=created_by
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (workspace still created): {e}", exc_info=True)
 
             return ServiceResult.success_result(
                 message="Workspace created successfully",
@@ -286,6 +332,17 @@ class WorkspaceService(BaseService):
 
             # Store entity reference for audit
             self._last_entity = updated_workspace
+
+            # Write to entity audit table (workspace_audit_logs) for Version History
+            try:
+                await self._write_workspace_entity_audit(
+                    session=self.session,
+                    workspace=updated_workspace,
+                    action="update",
+                    performed_by=updated_by
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
 
             return ServiceResult.success_result(
                 message="Workspace updated successfully",

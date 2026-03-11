@@ -120,6 +120,39 @@ class UserService(BaseService):
         """Return service name for logging and identification."""
         return "UserService"
 
+    async def _write_user_entity_audit(
+        self,
+        session: AsyncSession,
+        user: Any,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to user_audit_logs for Version History."""
+        from uuid import uuid4
+        from core_platform.entities.audit.core.user import UserAuditLog
+
+        def _snapshot(u: Any) -> Dict[str, Any]:
+            return {
+                "id": str(u.id),
+                "email": getattr(u, "email", None),
+                "first_name": getattr(u, "first_name", None),
+                "last_name": getattr(u, "last_name", None),
+                "display_name": getattr(u, "display_name", None),
+                "status": getattr(u, "status", None),
+            }
+
+        audit = UserAuditLog(
+            id=uuid4(),
+            entity_id=user.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(user),
+            affected_user_id=user.id,
+            affected_email=getattr(user, "email", None),
+        )
+        session.add(audit)
+
     # ========================================================================
     # Clean Architecture Methods with ServiceResult
     # ========================================================================
@@ -853,6 +886,17 @@ class UserService(BaseService):
                         temp_password=temp_password
                     )
 
+                # Write to entity audit table (user_audit_logs) for Version History
+                try:
+                    await self._write_user_entity_audit(
+                        session=session,
+                        user=user,
+                        action="create",
+                        performed_by=current_user_id
+                    )
+                except Exception as e:
+                    logger.warning(f"Entity audit write failed (user still created): {e}", exc_info=True)
+
                 return user, temp_password
 
             except IntegrityError as e:
@@ -1240,6 +1284,17 @@ class UserService(BaseService):
                         'workspace_ids_count': len(workspace_ids) if workspace_ids else 0
                     }
                 )
+
+            # Write to entity audit table (user_audit_logs) for Version History
+            try:
+                await self._write_user_entity_audit(
+                    session=self.session,
+                    user=user,
+                    action="update",
+                    performed_by=current_user_id
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
 
             return user
 

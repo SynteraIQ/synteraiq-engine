@@ -10,8 +10,8 @@ Following the layered architecture:
 
 import logging
 from typing import List, Optional, Tuple, Dict, Any
-from uuid import UUID
-from datetime import datetime
+from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.utils.logging import get_logger
@@ -59,6 +59,38 @@ class RoleService(BaseService):
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "RoleService"
+
+    async def _write_role_entity_audit(
+        self,
+        session: Any,
+        role: Role,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to role_audit_logs for Version History."""
+        from core_platform.entities.audit.rbac.role import RoleAuditLog
+
+        def _snapshot(r: Role) -> Dict[str, Any]:
+            return {
+                "id": str(r.id),
+                "name": getattr(r, "name", None),
+                "slug": getattr(r, "slug", None),
+                "description": getattr(r, "description", None),
+                "account_id": str(r.account_id) if getattr(r, "account_id", None) else None,
+                "is_system": getattr(r, "is_system", None),
+            }
+
+        audit = RoleAuditLog(
+            id=uuid4(),
+            entity_id=role.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(role),
+            role_id=role.id,
+            role_name=role.name,
+        )
+        session.add(audit)
 
     # ========================================================================
     # Clean Architecture Methods with ServiceResult
@@ -1191,6 +1223,18 @@ class RoleService(BaseService):
             role = await role_repo.get_by_id_with_permissions(role.id)
 
             logger.info(f"Created role: {role.name} ({role.id})")
+
+            # Write to entity audit table (role_audit_logs) for Version History
+            try:
+                await self._write_role_entity_audit(
+                    session=session,
+                    role=role,
+                    action="create",
+                    performed_by=created_by
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (role still created): {e}", exc_info=True)
+
             return role
 
         except DuplicateResourceException:

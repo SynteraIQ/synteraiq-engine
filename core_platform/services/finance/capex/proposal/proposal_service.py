@@ -633,6 +633,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             self.session.add(allocation)
             await self.session.flush()  # Flush to get the ID
 
+            try:
+                from core_platform.services.audit.entity_audit_writers import write_budget_allocation_audit
+                await write_budget_allocation_audit(
+                    session=self.session,
+                    allocation=allocation,
+                    action="create",
+                    performed_by=created_by
+                )
+            except Exception as e:
+                logger.warning("Entity audit write failed (budget still created): %s", e, exc_info=True)
+
             logger.info(
                 f"✓ Created new BudgetAllocation for {entity_type}",
                 extra={
@@ -1687,6 +1698,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             reserved_by=created_by
         )
 
+        # Write to entity audit table (capex_proposal_audits) for Version History
+        try:
+            await self._write_proposal_entity_audit(
+                session=session,
+                proposal=proposal,
+                action="create",
+                performed_by=created_by
+            )
+        except Exception as e:
+            logger.warning(f"Entity audit write failed (proposal still created): {e}", exc_info=True)
+
         return ServiceResult.success_result(
             message="Proposal created successfully",
             data=proposal
@@ -2211,6 +2233,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             except Exception as e:
                 logger.warning(f"Audit trail creation failed (update still succeeded): {e}")
 
+        # Write to entity audit table (capex_proposal_audits) for Version History
+        try:
+            await self._write_proposal_entity_audit(
+                session=session,
+                proposal=proposal,
+                action="update",
+                performed_by=updated_by
+            )
+        except Exception as e:
+            logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
+
         # Log the final state before flush
         logger.info("[FINAL STATE BEFORE FLUSH]")
         logger.info(f"  - Status: {proposal.status}")
@@ -2383,6 +2416,60 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     # ============================================================================
     # Audit Trail Methods
     # ============================================================================
+
+    async def _write_proposal_entity_audit(
+        self,
+        session: AsyncSession,
+        proposal: CapExProposal,
+        action: str,
+        performed_by: UUID,
+        old_values: Optional[Dict[str, Any]] = None
+    ) -> None:
+        """
+        Write one row to capex_proposal_audits for Version History.
+        Non-blocking: log and skip on error so create/update still succeed.
+        """
+        from uuid import uuid4
+        from core_platform.entities.audit.finance.capex.capex_proposal import CapExProposalAudit
+
+        # Build new_values snapshot (JSON-serializable)
+        def _snapshot(p: CapExProposal) -> Dict[str, Any]:
+            return {
+                "id": str(p.id),
+                "name": p.name,
+                "proposal_no": p.proposal_no,
+                "status": p.status,
+                "amount": float(p.amount) if p.amount is not None else None,
+                "currency": getattr(p, "currency", None),
+                "category": p.category,
+                "priority": p.priority,
+                "workspace_id": str(p.workspace_id) if p.workspace_id else None,
+                "account_id": str(p.account_id) if p.account_id else None,
+                "created_by": str(p.created_by) if p.created_by else None,
+                "department_id": str(p.department_id) if p.department_id else None,
+                "aop_project_id": str(p.aop_project_id) if p.aop_project_id else None,
+                "playbook_id": str(p.playbook_id) if getattr(p, "playbook_id", None) else None,
+            }
+
+        # workspace_id required on entity; use zero UUID for account-level
+        _ZERO = UUID("00000000-0000-0000-0000-000000000000")
+        ws_id = proposal.workspace_id if proposal.workspace_id else _ZERO
+
+        audit = CapExProposalAudit(
+            id=uuid4(),
+            entity_id=proposal.id,
+            proposal_id=proposal.id,
+            proposal_no=proposal.proposal_no,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            old_values=old_values,
+            new_values=_snapshot(proposal),
+            workspace_id=ws_id,
+            account_id=proposal.account_id,
+            playbook_id=getattr(proposal, "playbook_id", None),
+        )
+        session.add(audit)
 
     async def _create_proposal_creation_audit_trail(
         self,

@@ -195,7 +195,7 @@ async def run_migrations() -> None:
         # Run migrations
         logger.info("🔄 Running migrations (alembic upgrade head)...")
         result = subprocess.run(
-            alembic_cmd + ["upgrade", "heads"],
+            alembic_cmd + ["upgrade", "head"],
             env=env,
             capture_output=True,
             text=True,
@@ -210,7 +210,7 @@ async def run_migrations() -> None:
                         logger.info(f"  📝 {line}")
         else:
             logger.error(f"❌ Migration failed with return code {result.returncode}")
-            logger.error(f"❌ Command: {' '.join(alembic_cmd + ['upgrade', 'heads'])}")
+            logger.error(f"❌ Command: {' '.join(alembic_cmd + ['upgrade', 'head'])}")
             logger.error(f"❌ Working directory: {project_root}")
 
             # Log both stdout and stderr with better formatting

@@ -12,7 +12,8 @@ Uses services instead of repositories for cross-domain operations.
 
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -76,6 +77,41 @@ class AccountService(BaseService):
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "AccountService"
+
+    async def _write_account_entity_audit(
+        self,
+        session: AsyncSession,
+        account: Account,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to account_audit_logs for Version History."""
+        from core_platform.entities.audit.core.account import AccountAuditLog
+
+        def _snapshot(a: Account) -> Dict[str, Any]:
+            return {
+                "id": str(a.id),
+                "name": getattr(a, "name", None),
+                "display_name": getattr(a, "display_name", None),
+                "slug": getattr(a, "slug", None),
+                "type": getattr(a, "type", None),
+                "status": getattr(a, "status", None),
+                "subscription_tier": getattr(a, "subscription_tier", None),
+                "primary_email": getattr(a, "primary_email", None),
+            }
+
+        audit = AccountAuditLog(
+            id=uuid4(),
+            entity_id=account.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(account),
+            account_slug=getattr(account, "slug", None),
+            account_name=getattr(account, "name", None) or getattr(account, "display_name", None),
+            subscription_tier=getattr(account, "subscription_tier", None),
+        )
+        session.add(audit)
 
     async def _get_account_repo(self) -> 'AccountRepository':
         """Get or create AccountRepository."""
@@ -233,6 +269,17 @@ class AccountService(BaseService):
                     )
                 except Exception as e:
                     logger.warning(f"Failed to emit audit event for account creation: {e}")
+
+                # Write to entity audit table (account_audit_logs) for Version History
+                try:
+                    await self._write_account_entity_audit(
+                        session=session,
+                        account=account,
+                        action="create",
+                        performed_by=None
+                    )
+                except Exception as e:
+                    logger.warning(f"Entity audit write failed (account still created): {e}", exc_info=True)
 
             # Check if user already exists (common for SSO)
             logger.info(f"Checking if user exists: {email}")
@@ -651,6 +698,17 @@ class AccountService(BaseService):
                     )
                 except Exception as e:
                     logger.warning(f"Failed to emit audit event for account update: {e}")
+
+                # Write to entity audit table (account_audit_logs) for Version History
+                try:
+                    await self._write_account_entity_audit(
+                        session=session,
+                        account=updated_account,
+                        action="update",
+                        performed_by=None
+                    )
+                except Exception as e:
+                    logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
 
                 logger.info(f"Account updated successfully: {account_id}")
                 return updated_account

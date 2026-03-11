@@ -682,6 +682,17 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             updated_by=created_by
         )
 
+        try:
+            from core_platform.services.audit.entity_audit_writers import write_budget_allocation_audit
+            await write_budget_allocation_audit(
+                session=self.session,
+                allocation=allocation,
+                action="create",
+                performed_by=created_by
+            )
+        except Exception as e:
+            logger.warning("Entity audit write failed (budget still created): %s", e, exc_info=True)
+
         await self.session.commit()
 
         logger.info(

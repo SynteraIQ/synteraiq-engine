@@ -37,7 +37,7 @@ run_migrations() {
     print_success "Database is ready"
     
     # Run migrations
-    alembic upgrade heads || {
+    alembic upgrade head || {
         print_error "Database migrations failed"
         exit 1
     }

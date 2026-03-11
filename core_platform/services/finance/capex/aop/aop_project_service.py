@@ -12,7 +12,7 @@ This service handles:
 from typing import List, Optional, Dict, Any
 from uuid import UUID, uuid4
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
@@ -57,6 +57,45 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
     def get_service_name(self) -> str:
         """Return the service name for logging and metrics."""
         return "AOPProjectService"
+
+    async def _write_aop_project_entity_audit(
+        self,
+        session: AsyncSession,
+        project: AOPProject,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to aop_project_audit_logs for Version History."""
+        from core_platform.entities.audit.finance.capex.aop_project import AOPProjectAudit
+
+        def _snapshot(p: AOPProject) -> Dict[str, Any]:
+            return {
+                "id": str(p.id),
+                "project_no": getattr(p, "project_no", None),
+                "name": getattr(p, "name", None),
+                "department_id": str(p.department_id) if getattr(p, "department_id", None) else None,
+                "workspace_id": str(p.workspace_id) if getattr(p, "workspace_id", None) else None,
+                "account_id": str(p.account_id) if getattr(p, "account_id", None) else None,
+                "playbook_id": str(p.playbook_id) if getattr(p, "playbook_id", None) else None,
+                "status": getattr(p, "status", None),
+                "fiscal_year": getattr(p, "fiscal_year", None),
+            }
+
+        audit = AOPProjectAudit(
+            id=uuid4(),
+            entity_id=project.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(project),
+            project_no=project.project_no,
+            project_name=project.name,
+            department_id=getattr(project, "department_id", None),
+            workspace_id=getattr(project, "workspace_id", None),
+            account_id=getattr(project, "account_id", None),
+            playbook_id=getattr(project, "playbook_id", None),
+        )
+        session.add(audit)
 
     @log_timing("create_aop_project")
     async def create_project(
@@ -290,6 +329,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         logger.info(f"Unbudgeted project notification sent to {len(recipients)} HOD/SPG recipients")
                 except Exception as e:
                     logger.warning(f"Failed to send unbudgeted project notification: {e}")
+
+            # Write to entity audit table (aop_project_audit_logs) for Version History
+            try:
+                await self._write_aop_project_entity_audit(
+                    session=self.session,
+                    project=project,
+                    action="create",
+                    performed_by=user_id
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (project still created): {e}", exc_info=True)
 
             return ServiceResult.success_result(
                 message=f"AOP project '{project.project_no}' created successfully",
@@ -1027,6 +1077,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
 
+            # Write to entity audit table (aop_project_audit_logs) for Version History
+            try:
+                await self._write_aop_project_entity_audit(
+                    session=self.session,
+                    project=result,
+                    action="update",
+                    performed_by=user_id
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
+
             return ServiceResult.success_result(
                 message=f"AOP project {result.project_no} updated successfully",
                 data=result
@@ -1558,6 +1619,18 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             )
 
             self.session.add(budget_alloc)
+            await self.session.flush()  # Ensure budget_alloc.id is set for audit
+
+            try:
+                from core_platform.services.audit.entity_audit_writers import write_budget_allocation_audit
+                await write_budget_allocation_audit(
+                    session=self.session,
+                    allocation=budget_alloc,
+                    action="create",
+                    performed_by=user_id
+                )
+            except Exception as e:
+                logger.warning("Entity audit write failed (budget still created): %s", e, exc_info=True)
 
             # Create BudgetMovement record for audit trail
             from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement

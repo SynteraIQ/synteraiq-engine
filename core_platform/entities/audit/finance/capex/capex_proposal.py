@@ -243,15 +243,8 @@ class CapExProposalAudit(BaseAuditLog):
         backref="audit_logs"
     )
 
-    performer = relationship(
-        "User",
-        foreign_keys=[performed_by]
-    )
-
-    delegator = relationship(
-        "User",
-        foreign_keys=[on_behalf_of]
-    )
+    # performer / delegator not mapped: performed_by and on_behalf_of have no DB FK.
+    # Resolve User by performed_by UUID in application code if needed.
 
     # ========== Properties ==========
     @property

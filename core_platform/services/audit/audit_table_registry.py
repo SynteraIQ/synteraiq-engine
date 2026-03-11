@@ -8,6 +8,10 @@ Replaces hardcoded entity type checks in audit query service.
 from typing import Dict, Any, Optional, Type
 from dataclasses import dataclass
 
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
 
 @dataclass
 class AuditTableConfig:
@@ -141,8 +145,13 @@ def get_audit_table_registry() -> AuditTableRegistry:
     global _global_registry
 
     if _global_registry is None:
-        _global_registry = AuditTableRegistry()
-        _register_default_configs(_global_registry)
+        reg = AuditTableRegistry()
+        try:
+            _register_default_configs(reg)
+        except Exception as e:
+            logger.error("Failed to register audit table configs: %s", e, exc_info=True)
+            raise
+        _global_registry = reg
 
     return _global_registry
 
@@ -154,8 +163,16 @@ def _register_default_configs(registry: AuditTableRegistry) -> None:
     Args:
         registry: AuditTableRegistry to register configs in
     """
-    from core_platform.entities.audit.finance.capex import CapExProposalAudit, AOPProjectAudit
-    from core_platform.entities.audit.core import UserAuditLog
+    # Import from specific modules so we don't pull in approval_threshold (deprecated)
+    from core_platform.entities.audit.finance.capex.capex_proposal import CapExProposalAudit
+    from core_platform.entities.audit.finance.capex.aop_project import AOPProjectAudit
+    from core_platform.entities.audit.finance.budget_allocation import BudgetAllocationAudit
+    from core_platform.entities.audit.core import (
+        UserAuditLog,
+        AccountAuditLog,
+        WorkspaceAuditLog,
+        DepartmentAuditLog,
+    )
     from core_platform.entities.audit.rbac import RoleAuditLog
 
     # Register CapEx Proposal audit table
@@ -167,29 +184,65 @@ def _register_default_configs(registry: AuditTableRegistry) -> None:
         has_security_event=False
     ))
 
-    # Register AOP Project audit table
+    # Register AOP Project audit table (AOPProjectAudit uses entity_id from BaseAuditLog)
     registry.register(AuditTableConfig(
         entity_type="aop_project",
         audit_table_class=AOPProjectAudit,
-        entity_id_field="project_id",
+        entity_id_field="entity_id",
         has_checksum=False,
         has_security_event=False
     ))
 
-    # Register User audit table
+    # Register User audit table (UserAuditLog uses entity_id from BaseAuditLog)
     registry.register(AuditTableConfig(
         entity_type="user",
         audit_table_class=UserAuditLog,
-        entity_id_field="user_id",
+        entity_id_field="entity_id",
         has_checksum=False,
         has_security_event=True
     ))
 
-    # Register Role audit table
+    # Register Role audit table (RoleAuditLog has role_id for the audited role)
     registry.register(AuditTableConfig(
         entity_type="role",
         audit_table_class=RoleAuditLog,
         entity_id_field="role_id",
+        has_checksum=False,
+        has_security_event=False
+    ))
+
+    # Register Account audit table (AccountAuditLog uses entity_id from BaseAuditLog)
+    registry.register(AuditTableConfig(
+        entity_type="account",
+        audit_table_class=AccountAuditLog,
+        entity_id_field="entity_id",
+        has_checksum=False,
+        has_security_event=False
+    ))
+
+    # Register Workspace audit table
+    registry.register(AuditTableConfig(
+        entity_type="workspace",
+        audit_table_class=WorkspaceAuditLog,
+        entity_id_field="entity_id",
+        has_checksum=False,
+        has_security_event=False
+    ))
+
+    # Register Department audit table
+    registry.register(AuditTableConfig(
+        entity_type="department",
+        audit_table_class=DepartmentAuditLog,
+        entity_id_field="entity_id",
+        has_checksum=False,
+        has_security_event=False
+    ))
+
+    # Register Budget Allocation audit table (BudgetAllocationAudit)
+    registry.register(AuditTableConfig(
+        entity_type="budget_allocation",
+        audit_table_class=BudgetAllocationAudit,
+        entity_id_field="entity_id",
         has_checksum=False,
         has_security_event=False
     ))

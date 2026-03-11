@@ -10,7 +10,8 @@ This service provides:
 """
 
 from typing import Optional, List, Dict, Any, Tuple
-from uuid import UUID
+from uuid import UUID, uuid4
+from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
@@ -37,6 +38,41 @@ class DepartmentService(BaseService):
     def get_service_name(self) -> str:
         """Return service name for logging and identification."""
         return "DepartmentService"
+
+    async def _write_department_entity_audit(
+        self,
+        session: AsyncSession,
+        department: Department,
+        action: str,
+        performed_by: Optional[UUID] = None
+    ) -> None:
+        """Write one row to department_audit_logs for Version History."""
+        from core_platform.entities.audit.core.department import DepartmentAuditLog
+
+        def _snapshot(d: Department) -> Dict[str, Any]:
+            return {
+                "id": str(d.id),
+                "code": getattr(d, "code", None),
+                "name": getattr(d, "name", None),
+                "account_id": str(d.account_id) if getattr(d, "account_id", None) else None,
+                "parent_id": str(d.parent_id) if getattr(d, "parent_id", None) else None,
+                "manager_id": str(d.manager_id) if getattr(d, "manager_id", None) else None,
+                "cost_center": getattr(d, "cost_center", None),
+            }
+
+        audit = DepartmentAuditLog(
+            id=uuid4(),
+            entity_id=department.id,
+            action=action,
+            performed_by=performed_by,
+            performed_at=datetime.now(timezone.utc),
+            new_values=_snapshot(department),
+            department_name=getattr(department, "name", None),
+            department_code=getattr(department, "code", None),
+            account_id=getattr(department, "account_id", None),
+            workspace_id=getattr(department, "workspace_id", None),
+        )
+        session.add(audit)
 
     # ========================================================================
     # Core CRUD Operations
@@ -136,6 +172,17 @@ class DepartmentService(BaseService):
                 "account_id": str(account_id),
                 "created_by": str(created_by) if created_by else None
             })
+
+            # Write to entity audit table (department_audit_logs) for Version History
+            try:
+                await self._write_department_entity_audit(
+                    session=self.session,
+                    department=department,
+                    action="create",
+                    performed_by=created_by
+                )
+            except Exception as e:
+                logger.warning(f"Entity audit write failed (department still created): {e}", exc_info=True)
 
             return ServiceResult.success_result("Operation successful", department)
 
@@ -320,6 +367,16 @@ class DepartmentService(BaseService):
                     "updated_by": str(updated_by) if updated_by else None,
                     "updates": list(updates.keys())
                 })
+                # Write to entity audit table (department_audit_logs) for Version History
+                try:
+                    await self._write_department_entity_audit(
+                        session=self.session,
+                        department=department,
+                        action="update",
+                        performed_by=updated_by
+                    )
+                except Exception as e:
+                    logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
                 return ServiceResult.success_result("Operation successful", department)
             else:
                 return ServiceResult.error_result("Failed to update department")
