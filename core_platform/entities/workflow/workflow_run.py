@@ -23,6 +23,7 @@ from core_platform.constants import (
     RUN_STATUS_FAILED,
     RUN_STATUS_CANCELLED,
     RUN_STATUS_PAUSED,
+    RUN_STATUS_EXPIRED,
     RunStatus,
     validate_value
 )
@@ -272,8 +273,14 @@ class WorkflowRun(BaseEntity, TenantScopedMixin, WorkspaceScopedMixin):
 
     @property
     def is_complete(self) -> bool:
-        """Check if workflow has completed (success or failure)"""
-        return self.status in [RUN_STATUS_COMPLETED, RUN_STATUS_FAILED, RUN_STATUS_CANCELLED]
+        """Check if workflow has completed (success, failure, rejected, or expired). No further step actions allowed."""
+        return self.status in [
+            RUN_STATUS_COMPLETED,
+            RUN_STATUS_FAILED,
+            RUN_STATUS_CANCELLED,
+            "rejected",  # Stored by persistence when proposal is rejected; no RUN_STATUS_REJECTED constant
+            RUN_STATUS_EXPIRED,
+        ]
 
     @property
     def can_resume(self) -> bool:

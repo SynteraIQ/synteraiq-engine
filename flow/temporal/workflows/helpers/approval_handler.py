@@ -180,11 +180,12 @@ async def wait_for_approval_decision(
                     "hold_reason": decision.comment
                 })
 
-                # Update step status to "on_hold" so UI can show Release button
+                # Update step status to "on_hold" so UI can show Release button (persist hold_reason for timeline)
                 try:
                     await update_step_status_func(
                         step_id=step.id,
-                        status="on_hold"
+                        status="on_hold",
+                        result={"hold_reason": decision.comment or ""}
                     )
                     workflow.logger.info(
                         f"✅ [APPROVAL-HANDLER] Step status updated to 'on_hold' | step_id={step.id}",
@@ -465,12 +466,13 @@ async def wait_for_approval_decision(
             # All entity-specific business logic (budget release, status updates, etc.)
             # is handled by the lifecycle handler (on_workflow_completed) when workflow fails
 
-            # Update step status to rejected
+            # Update step status to rejected (persist rejection_reason for timeline)
             try:
                 await update_step_status_func(
                     step_id=step.id,
                     status="rejected",
-                    completed_at=decision.decided_at
+                    completed_at=decision.decided_at,
+                    result={"rejection_reason": decision.comment or ""}
                 )
                 workflow.logger.info(
                     f"✅ [APPROVAL-HANDLER] Step status update SUCCESS | "

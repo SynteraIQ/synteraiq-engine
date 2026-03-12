@@ -622,33 +622,45 @@ class WorkflowQueryService(BaseService):
                     }
 
             # ✅ Use centralized WorkflowPermissionResolver for consistent permission checks
+            # When workflow has already terminated, no step actions are allowed — zero out permissions
             from core_platform.services.workflow.utils import WorkflowPermissionResolver
 
-            # Pre-compute permissions for all steps using the centralized resolver
             step_permissions = {}
             if current_user_id:
-                resolver = WorkflowPermissionResolver(self.session)
+                if workflow_run.is_complete:
+                    terminated_reason = "Workflow has already terminated"
+                    for step in steps:
+                        step_permissions[str(step.id)] = {
+                            'can_approve': False,
+                            'can_reject': False,
+                            'can_delegate': False,
+                            'can_comment': True,
+                            'approve_reason': terminated_reason,
+                            'reject_reason': terminated_reason
+                        }
+                else:
+                    resolver = WorkflowPermissionResolver(self.session)
 
-                for step in steps:
-                    can_approve, approve_reason = await resolver.can_user_act_on_step(
-                        user_id=current_user_id,
-                        step_run=step,
-                        action="approve"
-                    )
-                    can_reject, reject_reason = await resolver.can_user_act_on_step(
-                        user_id=current_user_id,
-                        step_run=step,
-                        action="reject"
-                    )
+                    for step in steps:
+                        can_approve, approve_reason = await resolver.can_user_act_on_step(
+                            user_id=current_user_id,
+                            step_run=step,
+                            action="approve"
+                        )
+                        can_reject, reject_reason = await resolver.can_user_act_on_step(
+                            user_id=current_user_id,
+                            step_run=step,
+                            action="reject"
+                        )
 
-                    step_permissions[str(step.id)] = {
-                        'can_approve': can_approve,
-                        'can_reject': can_reject,
-                        'can_delegate': False,  # TODO: Add delegation check to resolver
-                        'can_comment': True,  # Everyone can comment
-                        'approve_reason': approve_reason,
-                        'reject_reason': reject_reason
-                    }
+                        step_permissions[str(step.id)] = {
+                            'can_approve': can_approve,
+                            'can_reject': can_reject,
+                            'can_delegate': False,  # TODO: Add delegation check to resolver
+                            'can_comment': True,  # Everyone can comment
+                            'approve_reason': approve_reason,
+                            'reject_reason': reject_reason
+                        }
 
             # Get account timezone for datetime formatting
             account_timezone = None

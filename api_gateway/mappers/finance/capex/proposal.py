@@ -371,6 +371,12 @@ class CapExProposalMapper(BaseDisplayMapper):
             approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
             approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
 
+            # Project Management (for edit form and draft display)
+            pm_name=proposal.pm_name if hasattr(proposal, 'pm_name') else None,
+            proposed_start_date=proposal.proposed_start_date if hasattr(proposal, 'proposed_start_date') else None,
+            proposed_end_date=proposal.proposed_end_date if hasattr(proposal, 'proposed_end_date') else None,
+            total_budget=float(proposal.total_budget) if getattr(proposal, 'total_budget', None) else None,
+
             # Cross-Utilization
             cross_util_type=proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,
             cross_util_initiator_selections=CapExProposalMapper._enrich_cross_util_selections(

@@ -224,6 +224,12 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
+            if workflow_run.is_complete:
+                return ServiceResult.error_result(
+                    message="Workflow has already terminated (rejected, completed, or failed). No further actions are allowed.",
+                    errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
+                )
+
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
@@ -386,6 +392,12 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
+            if workflow_run.is_complete:
+                return ServiceResult.error_result(
+                    message="Workflow has already terminated (rejected, completed, or failed). No further actions are allowed.",
+                    errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
+                )
+
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
@@ -533,6 +545,12 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
                 )
 
+            if workflow_run.is_complete:
+                return ServiceResult.error_result(
+                    message="Workflow has already terminated (rejected, completed, or failed). No further actions are allowed.",
+                    errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
+                )
+
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
             # Find step by step run UUID
@@ -663,6 +681,12 @@ class WorkflowStepOrchestrationService:
                 return ServiceResult.error_result(
                     message="Workflow run not found",
                     errors=[TemporalErrorCodes.WORKFLOW_NOT_FOUND]
+                )
+
+            if workflow_run.is_complete:
+                return ServiceResult.error_result(
+                    message="Workflow has already terminated (rejected, completed, or failed). No further actions are allowed.",
+                    errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
                 )
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)

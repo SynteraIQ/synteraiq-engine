@@ -119,6 +119,14 @@ class StepRunMapper(BaseDisplayMapper):
 
         is_trigger_step = step_run.step_type == "trigger"
 
+        # Rejection/hold reasons for workflow timeline (from result or result.outputs)
+        result_data = step_run.result if hasattr(step_run, 'result') and step_run.result else {}
+        if not isinstance(result_data, dict):
+            result_data = {}
+        outputs = result_data.get("outputs") or {}
+        rejection_reason = result_data.get("rejection_reason") or outputs.get("rejection_reason")
+        hold_reason = result_data.get("hold_reason") or outputs.get("hold_reason")
+
         submitted_by_id = None
         submitted_by_name = None
         submitted_at = None
@@ -212,4 +220,8 @@ class StepRunMapper(BaseDisplayMapper):
             'can_reject': can_reject,
             'can_delegate': can_delegate,
             'can_comment': can_comment,
+
+            # Rejection/hold reasons for workflow timeline
+            'rejection_reason': rejection_reason,
+            'hold_reason': hold_reason,
         }
