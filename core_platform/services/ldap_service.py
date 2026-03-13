@@ -50,11 +50,22 @@ def _verify_via_external_api(identifier: str, password: str) -> Optional[Dict[st
     """
     Verify identifier/password via external LDAP gateway HTTP API (GET with query params).
     Returns same shape as ldap3 path: { email, first_name?, last_name?, display_name? }.
+    Passwords are never logged. Use HTTPS in production.
     """
     url = getattr(settings, "LDAP_EXTERNAL_API_URL", "").strip()
-    timeout = getattr(settings, "LDAP_EXTERNAL_API_TIMEOUT", 10)
+    raw_timeout = getattr(settings, "LDAP_EXTERNAL_API_TIMEOUT", 10)
+    # Clamp timeout to avoid too short or excessively long waits (1–60 seconds)
+    try:
+        timeout = max(1, min(60, int(raw_timeout)))
+    except (TypeError, ValueError):
+        timeout = 10
     if not url:
         return None
+    # Warn if using HTTP in production (URL may contain credentials in query string)
+    if url.lower().startswith("http://"):
+        logger.warning(
+            "LDAP_EXTERNAL_API_URL uses HTTP; use HTTPS in production to protect credentials in transit"
+        )
     try:
         import httpx
     except ImportError:
@@ -93,7 +104,8 @@ def _verify_via_external_api(identifier: str, password: str) -> Optional[Dict[st
         ln = (last_name.strip() if isinstance(last_name, str) and last_name else None) or None
         return _attrs_from_identifier(email, fn, ln, identifier)
     except Exception as e:
-        logger.debug("LDAP external API failed: %s", e)
+        # Do not log exception message: it may contain URL with password in query params
+        logger.debug("LDAP external API request failed: %s", type(e).__name__)
         return None
 
 
@@ -302,3 +314,83 @@ def _attrs_from_identifier(
     if first_name or last_name:
         result["display_name"] = " ".join(filter(None, [first_name, last_name])).strip()
     return result
+
+
+def resolve_identifier(identifier: str) -> Optional[Dict[str, Any]]:
+    """
+    Look up a user in the directory by identifier (email or employee/user ID) without
+    verifying a password. Used for Add User flows where an admin needs to resolve a user
+    ID to an actual email address before provisioning the account.
+
+    For the external HTTP API path: sends the identifier as username with an empty password.
+    Many LDAP gateways return user metadata (email, name) regardless of password on a 200.
+
+    For the ldap3 path: performs a search-only bind (service account) without user auth.
+
+    Returns:
+        dict with at least 'email', and optionally 'first_name', 'last_name', 'display_name'.
+        None if the identifier cannot be resolved or LDAP is not configured.
+    """
+    if not _is_ldap_configured():
+        logger.debug("resolve_identifier: LDAP not configured")
+        return None
+
+    if not identifier:
+        return None
+
+    identifier = identifier.strip()
+
+    if _is_external_api_configured():
+        # Try external API — send empty password; many gateways return user info even on auth fail
+        logger.info("[LDAP] resolve_identifier via external API for: %s", identifier[:3] + "***")
+        return _verify_via_external_api(identifier, "")
+
+    # ldap3 path: search-only using service account (no user password needed)
+    try:
+        import ldap3
+        from ldap3 import ALL, Connection, Server, SUBTREE
+        from ldap3.core.exceptions import LDAPException
+    except ImportError as e:
+        logger.warning("ldap3 not available: %s", e)
+        return None
+
+    server_uri = settings.LDAP_SERVER_URI
+    base_dn = settings.LDAP_BASE_DN
+    bind_dn = getattr(settings, "LDAP_BIND_DN", None)
+    bind_password = getattr(settings, "LDAP_BIND_PASSWORD", None)
+    connect_timeout = getattr(settings, "LDAP_CONNECT_TIMEOUT", 10)
+    receive_timeout = getattr(settings, "LDAP_RECEIVE_TIMEOUT", 10)
+    attr_email = getattr(settings, "LDAP_USER_ATTRIBUTE_EMAIL", "mail") or "mail"
+    attr_first = getattr(settings, "LDAP_USER_ATTRIBUTE_FIRST_NAME", "givenName")
+    attr_last = getattr(settings, "LDAP_USER_ATTRIBUTE_LAST_NAME", "sn")
+    search_filter_template = getattr(
+        settings, "LDAP_USER_SEARCH_FILTER", "(&(objectClass=user)(sAMAccountName={username}))"
+    )
+
+    if not bind_dn or not bind_password:
+        logger.debug("resolve_identifier: ldap3 requires LDAP_BIND_DN and LDAP_BIND_PASSWORD for search")
+        return None
+
+    try:
+        server = ldap3.Server(server_uri, get_info=ALL, connect_timeout=connect_timeout)
+        conn = Connection(
+            server, user=bind_dn, password=bind_password,
+            receive_timeout=receive_timeout, auto_bind=True
+        )
+        search_filter = search_filter_template.replace("{username}", ldap3.utils.conv.escape_filter_chars(identifier))
+        attrs = [a for a in [attr_email, attr_first, attr_last] if a]
+        conn.search(base_dn, search_filter, search_scope=SUBTREE, attributes=attrs)
+        if not conn.entries:
+            logger.debug("[LDAP] resolve_identifier: no entry found for %s", identifier[:3] + "***")
+            return None
+        entry = conn.entries[0]
+        email = _get_attr(entry, attr_email)
+        fn = _get_attr(entry, attr_first) if attr_first else None
+        ln = _get_attr(entry, attr_last) if attr_last else None
+        if not email:
+            return None
+        logger.info("[LDAP] resolve_identifier: resolved %s → %s", identifier[:3] + "***", email)
+        return _attrs_from_identifier(email, fn, ln, identifier)
+    except Exception as e:
+        logger.debug("resolve_identifier ldap3 failed: %s", type(e).__name__)
+        return None

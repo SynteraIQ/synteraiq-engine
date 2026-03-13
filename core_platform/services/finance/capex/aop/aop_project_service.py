@@ -685,6 +685,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         playbook_id: Optional[UUID] = None,  # NEW: Optional playbook filter
         search: Optional[str] = None,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         status: Optional[str] = None,
         project_type: Optional[str] = None,
         priority: Optional[str] = None,
@@ -726,6 +727,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             if department_id:
                 filters["department_id"] = department_id
+            elif department_ids:
+                filters["department_ids"] = department_ids
             if status:
                 filters["status"] = status
             # Note: fiscal_year filter would need special handling with join
@@ -736,6 +739,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 workspace_id=workspace_id,
                 playbook_id=playbook_id,  # NEW: Pass playbook filter
                 dept_id=department_id,
+                dept_ids=department_ids,
                 status=status,
                 project_type=project_type,
                 fiscal_year=fiscal_year,  # Now properly handled in repository
@@ -752,6 +756,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 account_id=account_id,
                 workspace_id=workspace_id,
                 dept_id=department_id,
+                dept_ids=department_ids,
                 status=status,
                 project_type=project_type,
                 priority=priority,

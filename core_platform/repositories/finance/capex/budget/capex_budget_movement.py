@@ -28,6 +28,8 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
         workspace_id: Optional[UUID] = None,
         playbook_id: Optional[UUID] = None,
         proposal_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         movement_type: Optional[str] = None,
         from_entity_type: Optional[str] = None,
         to_entity_type: Optional[str] = None,
@@ -95,6 +97,10 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
             filters.append(CapExProposal.playbook_id == playbook_id)
         if proposal_id:
             filters.append(CapExBudgetMovement.proposal_id == proposal_id)
+        if department_id:
+            filters.append(CapExProposal.department_id == department_id)
+        elif department_ids:
+            filters.append(CapExProposal.department_id.in_(department_ids))
         if movement_type:
             filters.append(CapExBudgetMovement.movement_type == movement_type)
         if from_entity_type:

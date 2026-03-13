@@ -12,15 +12,24 @@ from pydantic import BaseModel, Field, validator, field_validator
 
 class UserCreateRequest(BaseModel):
     """Request model for creating a user"""
-    email: str = Field(..., description="User's email address")
+    email: str = Field(
+        ...,
+        description=(
+            "User's email address OR employee/user ID. "
+            "If an employee ID is supplied (no '@'), the backend resolves the real email "
+            "from the corporate directory (LDAP). Email must be resolvable for the user to log in."
+        )
+    )
 
     @field_validator('email')
     @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email format."""
-        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-        if not re.match(email_regex, v):
-            raise ValueError('Invalid email format')
+    def validate_identifier(cls, v: str) -> str:
+        """Accept any non-empty identifier: email address OR employee/user ID."""
+        v = (v or "").strip()
+        if not v:
+            raise ValueError('Email or user ID is required')
+        if len(v) > 255:
+            raise ValueError('Identifier is too long (max 255 characters)')
         return v.lower()
     first_name: str = Field(..., min_length=1, max_length=100, description="User's first name")
     last_name: str = Field(..., min_length=1, max_length=100, description="User's last name")

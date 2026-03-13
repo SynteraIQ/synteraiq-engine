@@ -120,7 +120,7 @@ class Settings(BaseSettings):
     AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
 
     # LDAP Authentication (corporate directory bind)
-    LDAP_AUTH_ENABLED: bool = os.getenv("LDAP_AUTH_ENABLED", "false").lower() == "true"
+    LDAP_AUTH_ENABLED: bool = os.getenv("LDAP_AUTH_ENABLED", "true").lower() == "true"
     LDAP_SERVER_URI: Optional[str] = os.getenv("LDAP_SERVER_URI")  # e.g. ldap://host:389 or ldaps://host:636
     LDAP_BASE_DN: Optional[str] = os.getenv("LDAP_BASE_DN")  # e.g. DC=gmrgroup,DC=int
     LDAP_BIND_DN: Optional[str] = os.getenv("LDAP_BIND_DN")  # optional service account for search
@@ -142,6 +142,12 @@ class Settings(BaseSettings):
         "https://ghialpaxloads.ghialapps.in/LDAPAcessHUB/api/login"
     )
     LDAP_EXTERNAL_API_TIMEOUT: int = int(os.getenv("LDAP_EXTERNAL_API_TIMEOUT", "10"))
+    # When LDAP_AUTH_ENABLED=true and LDAP fails (user not in directory or bad credentials),
+    # fall back to local password check. Useful for admin/service accounts not in LDAP.
+    # Default: true (safe fallback; set to false to enforce LDAP-only authentication).
+    LDAP_FALLBACK_TO_LOCAL: bool = os.getenv("LDAP_FALLBACK_TO_LOCAL", "true").lower() == "true"
+    # Optional: enable POST /auth/verify-credentials (read-only credential check, no token). Default off.
+    LDAP_VERIFY_CREDENTIALS_ENABLED: bool = os.getenv("LDAP_VERIFY_CREDENTIALS_ENABLED", "false").lower() == "true"
 
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"

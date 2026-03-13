@@ -1386,20 +1386,23 @@ class CrossUtilizationService:
 
     async def get_pending_allocations(
         self,
-        department_id: Optional[UUID] = None
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None
     ) -> List[CrossUtilizationAllocation]:
         """
         Get pending allocations for donor HOD approval.
 
         Args:
-            department_id: Optional filter by donor department
+            department_id: Optional filter by a specific donor department
+            department_ids: Optional filter by a set of donor departments (for non-admin scoping)
 
         Returns:
             List of pending CrossUtilizationAllocations
         """
         # Delegate to repository
         allocations = await self._allocation_repo.list_pending(
-            department_id=department_id
+            department_id=department_id,
+            department_ids=department_ids
         )
 
         logger.info(

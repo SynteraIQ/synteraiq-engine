@@ -269,15 +269,12 @@ async def list_budget_movements(
 ) -> Dict[str, Any]:
     """
     Get complete audit trail of budget movements.
-    Non-admin users may only filter by departments they have access to.
+    Non-admin users are scoped to their accessible departments.
     """
-    user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids and department_id is not None and department_id not in accessible_dept_ids:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this department"
-        )
+    from api_gateway.dependencies.department_access import resolve_department_access
+    effective_dept_id, effective_dept_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
 
     handler = ServiceHandler(session, current_user)
 
@@ -286,8 +283,8 @@ async def list_budget_movements(
         method_name="list_budget_movements",
         account_id=current_user.account_id,
         proposal_id=proposal_id,
-        project_id=project_id,
-        department_id=department_id,
+        department_id=effective_dept_id,
+        department_ids=effective_dept_ids,
         movement_type=movement_type,
         fiscal_year=fiscal_year,
         start_date=start_date,

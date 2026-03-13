@@ -39,8 +39,8 @@ class UserValidator:
         except Exception as e:
             # Extract field-specific errors
             error_msg = str(e)
-            if "email" in error_msg.lower():
-                return False, {}, "Invalid email address"
+            if "email" in error_msg.lower() or "identifier" in error_msg.lower() or "user id" in error_msg.lower():
+                return False, {}, error_msg if len(error_msg) < 300 else "Invalid email address or user ID"
             elif "password" in error_msg.lower():
                 return False, {}, "Invalid password. Must be at least 8 characters"
             elif "first_name" in error_msg.lower():

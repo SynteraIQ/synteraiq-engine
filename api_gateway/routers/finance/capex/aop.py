@@ -26,6 +26,7 @@ from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.utils.logging import get_logger
+from api_gateway.dependencies.department_access import resolve_department_access
 from core_platform.utils.fiscal_year import get_current_fiscal_year
 from api_gateway.utils.pagination_helper import build_paginated_response
 
@@ -130,10 +131,15 @@ async def list_projects(
         if unbudgeted_only and effective_fiscal_year is None:
             effective_fiscal_year = get_current_fiscal_year()
 
+        # Enforce department access: admin sees all; non-admin restricted to their memberships
+        effective_dept_id, effective_dept_ids = await resolve_department_access(
+            session, current_user.id, department_id
+        )
+
         logger.info(
             f"Listing AOP projects\n"
             f"  Playbook: {playbook_slug}\n"
-            f"  Filters: fiscal_year={effective_fiscal_year} (default_to_current={default_to_current_fy}), dept={department_id}, status={status}\n"
+            f"  Filters: fiscal_year={effective_fiscal_year} (default_to_current={default_to_current_fy}), dept={effective_dept_id or effective_dept_ids}, status={status}\n"
             f"  Search: '{search_term}'\n"
             f"  Page: {page}/{page_size}"
         )
@@ -147,7 +153,8 @@ async def list_projects(
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,
             search=search_term,
-            department_id=department_id,
+            department_id=effective_dept_id,
+            department_ids=effective_dept_ids,
             status=status,
             project_type=type,
             priority=priority,

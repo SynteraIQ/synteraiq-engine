@@ -487,19 +487,25 @@ async def get_pending_donor_hod_approvals(
     Get all allocations pending donor HOD approval.
 
     If department_id provided, filters to that department.
-    Otherwise shows all pending allocations (for SPG/admin view).
+    Otherwise non-admin users are restricted to their accessible departments.
 
     Requires permission: finance.cross_utilization.read
 
     Note: Service layer handles all business logic.
     """
+    from api_gateway.dependencies.department_access import resolve_department_access
+    effective_dept_id, effective_dept_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
+
     handler = ServiceHandler(session, current_user)
 
     # Use service layer
     service_result = await handler.execute_service(
         service_class=CrossUtilizationService,
         method_name="get_pending_allocations",
-        department_id=department_id
+        department_id=effective_dept_id,
+        department_ids=effective_dept_ids
     )
 
     if not service_result.success:

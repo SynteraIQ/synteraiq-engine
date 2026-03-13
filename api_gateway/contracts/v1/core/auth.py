@@ -83,6 +83,18 @@ class LogoutResponse(BaseResponse):
     logged_out: bool = True
 
 
+class VerifyCredentialsRequest(BaseRequest):
+    """Request to verify identifier/password only (no token issued). Used when LDAP_VERIFY_CREDENTIALS_ENABLED."""
+    identifier: str = Field(..., description="User email or employee ID")
+    password: str = Field(..., description="User password")
+
+
+class VerifyCredentialsResponse(BaseResponse):
+    """Response for verify-credentials: valid flag and optional normalized email."""
+    valid: bool = Field(..., description="True if credentials are valid")
+    email: Optional[str] = Field(None, description="Normalized email from directory when valid")
+
+
 class TokenResponse(BaseResponse):
     """Token response for refresh."""
     access_token: str

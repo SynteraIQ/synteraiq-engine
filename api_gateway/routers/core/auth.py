@@ -5,6 +5,7 @@ Uses Pydantic models for request validation to generate proper Swagger documenta
 All database operations through service layer.
 """
 
+import asyncio
 import logging
 from typing import Any, Dict, Optional
 from fastapi import Query
@@ -20,6 +21,8 @@ from api_gateway.contracts.v1.core.auth import (
     PasswordResetConfirmRequest,
     PasswordResetRequest,
     RefreshTokenRequest,
+    VerifyCredentialsRequest,
+    VerifyCredentialsResponse,
 )
 from api_gateway.dependencies.auth import (
     CurrentUser,
@@ -37,9 +40,10 @@ from api_gateway.middleware.rate_limit import limiter
 from api_gateway.middleware.authorization import PermissionChecker
 from api_gateway.utils.audit import AuditAction, audit_logger
 from api_gateway.validators.core import AuthValidator
+from core_platform.config import settings
 from core_platform.db.async_session import get_async_session
-
 from core_platform.services.auth_service import AuthService
+from core_platform.services.ldap_service import verify_credentials as ldap_verify_credentials
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.user_context_service import UserContextService
 from core_platform.services.azure_sso_service import AzureSSOService
@@ -190,6 +194,52 @@ async def login(
                 "code": "LOGIN_ERROR"
             }
         )
+
+
+@router.post(
+    "/verify-credentials",
+    summary="Verify credentials only (no token)",
+    description="Check identifier/password against LDAP. No JWT issued. Behind feature flag LDAP_VERIFY_CREDENTIALS_ENABLED.",
+    response_model=VerifyCredentialsResponse,
+    responses={
+        200: {"description": "Verification result (valid true/false)"},
+        404: {"description": "Endpoint disabled"},
+        422: {"description": "Validation error"},
+        429: {"description": "Too many requests"}
+    }
+)
+@limiter.limit("10 per minute")
+async def verify_credentials(
+    request: Request,
+    request_body: VerifyCredentialsRequest,
+) -> VerifyCredentialsResponse:
+    """
+    Verify identifier/password via LDAP only. Returns valid flag and optional email.
+    Does not issue tokens. Enabled only when LDAP_VERIFY_CREDENTIALS_ENABLED=true.
+    """
+    if not settings.LDAP_VERIFY_CREDENTIALS_ENABLED:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"message": "Not found", "code": "NOT_FOUND"}
+        )
+    identifier = (request_body.identifier or "").strip()
+    password = request_body.password or ""
+    if not identifier or not password:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"message": "identifier and password are required", "code": "VALIDATION_ERROR"}
+        )
+    try:
+        attrs = await asyncio.to_thread(
+            ldap_verify_credentials, identifier, password
+        )
+    except Exception as e:
+        logger.debug("verify_credentials LDAP check failed: %s", type(e).__name__)
+        return VerifyCredentialsResponse(valid=False, email=None)
+    if attrs and isinstance(attrs, dict):
+        email = (attrs.get("email") or "").strip() or None
+        return VerifyCredentialsResponse(valid=True, email=email)
+    return VerifyCredentialsResponse(valid=False, email=None)
 
 
 @router.post("/refresh")

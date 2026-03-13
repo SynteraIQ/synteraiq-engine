@@ -20,6 +20,7 @@ from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.services.finance.capex.budget.analytics_service import BudgetAnalyticsService
+from api_gateway.dependencies.department_access import resolve_department_access
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +84,9 @@ async def get_department_breakdown(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Scope to accessible departments; admin (empty list) sees all
+    _, accessible_dept_ids = await resolve_department_access(session, current_user.id)
+
     # Convert filters to Decimal if provided
     min_budget_decimal = Decimal(str(min_budget)) if min_budget is not None else None
     max_budget_decimal = Decimal(str(max_budget)) if max_budget is not None else None
@@ -93,6 +97,7 @@ async def get_department_breakdown(
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
         workspace_id=current_user.default_workspace_id,
+        department_ids=accessible_dept_ids,
         min_budget=min_budget_decimal,
         max_budget=max_budget_decimal,
         sort_by=sort_by,
@@ -147,13 +152,16 @@ async def get_fiscal_year_summary(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Validate department access (raises 403 if not accessible)
+    effective_dept_id, _ = await resolve_department_access(session, current_user.id, department_id)
+
     service_result = await handler.execute_service(
         service_class=BudgetAnalyticsService,
         method_name="get_fiscal_year_summary",
         account_id=current_user.account_id,
         fiscal_years=fiscal_years,
         workspace_id=current_user.default_workspace_id,
-        department_id=department_id,
+        department_id=effective_dept_id,
         budget_type=budget_type
     )
 
@@ -249,13 +257,16 @@ async def get_category_distribution(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Validate department access (raises 403 if not accessible)
+    effective_dept_id, _ = await resolve_department_access(session, current_user.id, department_id)
+
     service_result = await handler.execute_service(
         service_class=BudgetAnalyticsService,
         method_name="get_category_distribution",
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
         workspace_id=current_user.default_workspace_id,
-        department_id=department_id
+        department_id=effective_dept_id
     )
 
     if not service_result.success:
@@ -298,13 +309,16 @@ async def get_allocation_status_summary(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Validate department access (raises 403 if not accessible)
+    effective_dept_id, _ = await resolve_department_access(session, current_user.id, department_id)
+
     service_result = await handler.execute_service(
         service_class=BudgetAnalyticsService,
         method_name="get_allocation_status_summary",
         account_id=current_user.account_id,
         fiscal_year=fiscal_year,
         workspace_id=current_user.default_workspace_id,
-        department_id=department_id
+        department_id=effective_dept_id
     )
 
     if not service_result.success:

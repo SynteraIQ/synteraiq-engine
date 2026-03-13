@@ -104,65 +104,98 @@ class AuthService(BaseService):
         Raises:
             AuthenticationException: If authentication fails
         """
-        logger.info(f"Authentication attempt for: {email}")
+        ldap_enabled = getattr(settings, "LDAP_AUTH_ENABLED", False)
+        fallback_enabled = getattr(settings, "LDAP_FALLBACK_TO_LOCAL", True)
+
+        logger.info(
+            f"[AUTH] Login attempt | identifier={email} | ldap_enabled={ldap_enabled} | fallback_to_local={fallback_enabled}"
+        )
 
         try:
             user = None
             auth_method = "password"
 
-            if getattr(settings, "LDAP_AUTH_ENABLED", False):
-                # LDAP: verify credentials against directory, then resolve user by email from LDAP
+            if ldap_enabled:
+                logger.info(f"[AUTH] Step 1 → Trying LDAP/directory for: {email}")
                 ldap_result = await asyncio.to_thread(ldap_service.verify_credentials, email, password)
-                if ldap_result is None:
-                    logger.warning(f"LDAP authentication failed for: {email}")
-                    return {
-                        "success": False,
-                        "message": "Invalid email or password"
-                    }
-                email_from_ldap = (ldap_result.get("email") or email).strip().lower()
-                stmt = select(User).where(User.email == email_from_ldap)
-                result = await session.execute(stmt)
-                user = result.scalar_one_or_none()
-                if not user:
-                    logger.warning(f"LDAP auth ok but user not provisioned: {email_from_ldap}")
-                    return {
-                        "success": False,
-                        "message": "User not provisioned. Contact your administrator."
-                    }
-                auth_method = "ldap"
+
+                if ldap_result is not None:
+                    email_from_ldap = (ldap_result.get("email") or email).strip().lower()
+                    logger.info(
+                        f"[AUTH] LDAP success | identifier={email} → directory_email={email_from_ldap} | looking up user in DB"
+                    )
+                    stmt = select(User).where(User.email == email_from_ldap)
+                    result = await session.execute(stmt)
+                    user = result.scalar_one_or_none()
+                    if not user:
+                        logger.warning(
+                            f"[AUTH] LDAP verified but user not provisioned | directory_email={email_from_ldap}"
+                        )
+                        return {
+                            "success": False,
+                            "message": "User not provisioned. Contact your administrator."
+                        }
+                    logger.info(f"[AUTH] LDAP auth complete | user={user.email} | auth_method=ldap")
+                    auth_method = "ldap"
+
+                elif fallback_enabled:
+                    logger.info(
+                        f"[AUTH] LDAP returned no match for '{email}' → Step 2: trying local password fallback"
+                    )
+                    identifier_lower = email.strip().lower()
+                    stmt = select(User).where(User.email == identifier_lower)
+                    result = await session.execute(stmt)
+                    user = result.scalar_one_or_none()
+
+                    if not user:
+                        logger.warning(f"[AUTH] Local fallback: user not found | identifier={email}")
+                        return {"success": False, "message": "Invalid email or password"}
+
+                    if not user.check_password(password):
+                        logger.warning(f"[AUTH] Local fallback: wrong password | identifier={email}")
+                        return {"success": False, "message": "Invalid email or password"}
+
+                    logger.info(f"[AUTH] Local fallback success | user={user.email} | auth_method=local_password")
+                    auth_method = "password"
+
+                else:
+                    logger.warning(
+                        f"[AUTH] LDAP failed, local fallback disabled (LDAP_FALLBACK_TO_LOCAL=false) | identifier={email}"
+                    )
+                    return {"success": False, "message": "Invalid email or password"}
+
             else:
-                # Local: find user by email and verify password
+                logger.info(f"[AUTH] LDAP disabled → using local password auth | identifier={email}")
                 stmt = select(User).where(User.email == email.lower())
-                logger.debug(f"[AUTH DEBUG] Finding user with email: {email.lower()}")
                 result = await session.execute(stmt)
                 user = result.scalar_one_or_none()
 
                 if not user:
-                    logger.warning(f"Authentication failed - user not found: {email}")
-                    return {
-                        "success": False,
-                        "message": "Invalid email or password"
-                    }
+                    logger.warning(f"[AUTH] Local auth: user not found | identifier={email}")
+                    return {"success": False, "message": "Invalid email or password"}
 
                 if not user.check_password(password):
-                    logger.warning(f"Authentication failed - invalid password for: {email}")
-                    return {
-                        "success": False,
-                        "message": "Invalid email or password"
-                    }
+                    logger.warning(f"[AUTH] Local auth: wrong password | identifier={email}")
+                    return {"success": False, "message": "Invalid email or password"}
+
+                logger.info(f"[AUTH] Local auth success | user={user.email} | auth_method=local_password")
 
             # Get user's authentication context (validates status, account, workspace)
-            logger.debug(f"[AUTH DEBUG] Getting auth context for user: {user.email}, account_slug: {account_slug}")
+            logger.debug(f"[AUTH] Resolving auth context | user={user.email} | account_slug={account_slug}")
             auth_context = await self._get_user_auth_context(session, user, account_slug)
             if not auth_context:
-                logger.warning(f"Authentication failed - invalid context for: {email}")
+                logger.warning(f"[AUTH] Auth context failed (inactive account or no membership) | user={user.email}")
                 return {
                     "success": False,
                     "message": "Account is not active or no valid account membership"
                 }
 
+            logger.info(
+                f"[AUTH] Context OK | user={auth_context['user']['email']} | account={auth_context['account']['slug']} | auth_method={auth_method}"
+            )
+
             # Get user roles and permissions for token
-            logger.info(f"Fetching roles/permissions for user {auth_context['user']['email']} in account {auth_context['account']['slug']}")
+            logger.info(f"[AUTH] Fetching roles/permissions | user={auth_context['user']['email']} | account={auth_context['account']['slug']}")
             roles_and_perms = await self._get_user_roles_and_permissions(
                 session=session,
                 user_id=auth_context["user"]["id"],

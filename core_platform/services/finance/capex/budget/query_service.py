@@ -443,6 +443,8 @@ class BudgetQueryService(BaseService):
         *,
         account_id: UUID,
         proposal_id: Optional[UUID] = None,
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         movement_type: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         start_date: Optional[datetime] = None,
@@ -454,6 +456,8 @@ class BudgetQueryService(BaseService):
             movements, total_count = await self._budget_movement_repo.list_movements(
                 account_id=account_id,
                 proposal_id=proposal_id,
+                department_id=department_id,
+                department_ids=department_ids,
                 movement_type=movement_type,
                 fiscal_year=fiscal_year,
                 date_from=start_date,

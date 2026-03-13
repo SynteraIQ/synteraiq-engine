@@ -114,6 +114,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         workspace_id: Optional[UUID] = None,
         playbook_id: Optional[UUID] = None,  # NEW: Playbook filter
         dept_id: Optional[UUID] = None,
+        dept_ids: Optional[List[UUID]] = None,
         department: Optional[str] = None,
         status: Optional[str] = None,
         project_type: Optional[str] = None,
@@ -168,6 +169,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         # Department filtering by UUID
         if dept_id:
             stmt = stmt.where(AOPProject.department_id == dept_id)
+        elif dept_ids:
+            stmt = stmt.where(AOPProject.department_id.in_(dept_ids))
 
         if status:
             stmt = stmt.where(AOPProject.status == status)
@@ -549,6 +552,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         account_id: UUID,
         workspace_id: Optional[UUID] = None,
         dept_id: Optional[UUID] = None,
+        dept_ids: Optional[List[UUID]] = None,
         status: Optional[str] = None,
         project_type: Optional[str] = None,
         priority: Optional[str] = None,
@@ -582,6 +586,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
 
         if dept_id:
             stmt = stmt.where(AOPProject.department_id == dept_id)
+        elif dept_ids:
+            stmt = stmt.where(AOPProject.department_id.in_(dept_ids))
 
         if status:
             stmt = stmt.where(AOPProject.status == status)

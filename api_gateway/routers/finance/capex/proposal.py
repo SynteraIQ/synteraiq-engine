@@ -34,6 +34,7 @@ from api_gateway.contracts.v1.common.pagination import (
     PaginationMeta
 )
 from core_platform.services.finance.capex import CapExProposalService, WorkflowSubmissionService, AttachmentService
+from api_gateway.dependencies.department_access import resolve_department_access
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +82,11 @@ async def search_proposals_get(
     logger.info(f"[SEARCH_PROPOSALS] Context - playbook_slug: {ctx.playbook_slug}, playbook_id: {ctx.playbook_id}, workspace_id: {ctx.workspace_id}")
     logger.info(f"[SEARCH_PROPOSALS] Filters - status: {status}, priority: {priority}, department_id: {department_id}, page: {page}, page_size: {page_size}")
 
+    # Enforce department access: admin sees all; non-admin restricted to their memberships
+    effective_dept_id, effective_dept_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
+
     # ✅ Use CapExProposalService.list_proposals (SINGLE service for all proposal operations)
     # This ensures consistent enrichment for both list and search
     service_result = await handler.execute_service(
@@ -91,7 +97,8 @@ async def search_proposals_get(
         status=status,
         priority=priority,
         search_term=search,
-        department_id=department_id,
+        department_id=effective_dept_id,
+        department_ids=effective_dept_ids,
         amount_min=amount_min,
         amount_max=amount_max,
         date_from=date_from,

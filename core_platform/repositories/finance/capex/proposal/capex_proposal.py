@@ -182,6 +182,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         priority: Optional[str] = None,
         created_by: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         aop_project_id: Optional[UUID] = None,
         submitted_by: Optional[UUID] = None,
         min_budget: Optional[Decimal] = None,
@@ -275,6 +276,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         if department_id:
             stmt = stmt.where(CapExProposal.department_id == department_id)
+        elif department_ids:
+            stmt = stmt.where(CapExProposal.department_id.in_(department_ids))
 
         if aop_project_id:
             stmt = stmt.where(CapExProposal.aop_project_id == aop_project_id)

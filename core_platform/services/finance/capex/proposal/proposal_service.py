@@ -1917,6 +1917,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         search_fields: Optional[List[str]] = None,
         # Additional filters
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         amount_min: Optional[float] = None,
         amount_max: Optional[float] = None,
         date_from: Optional[datetime] = None,
@@ -1959,6 +1960,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 priority=priority,
                 created_by=created_by,
                 department_id=department_id,
+                department_ids=department_ids,
                 min_budget=Decimal(str(amount_min)) if amount_min is not None else None,
                 max_budget=Decimal(str(amount_max)) if amount_max is not None else None,
                 from_date=date_from,

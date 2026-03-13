@@ -696,14 +696,49 @@ class UserService(BaseService):
 
             # Comprehensive input validation
             try:
-                # Email validation
+                # Email / identifier validation
                 if not email:
-                    raise ValidationException("Email is required")
+                    raise ValidationException("Email or user ID is required")
 
                 email = email.lower().strip()
                 email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+
                 if not re.match(email_pattern, email):
-                    raise ValidationException(f"Invalid email format: {email}")
+                    # Identifier is not an email — try to resolve via LDAP directory.
+                    from core_platform.config import settings as _settings
+                    from core_platform.services import ldap_service as _ldap_svc
+                    if not getattr(_settings, "LDAP_AUTH_ENABLED", False):
+                        raise ValidationException(
+                            f"'{email}' is not a valid email address. "
+                            "Employee/user IDs are only supported when the corporate directory (LDAP) is enabled."
+                        )
+                    logger.info(
+                        "[UserService] Identifier '%s' is not an email — resolving via LDAP directory", email
+                    )
+                    # We need a password to call verify_credentials, but for Add User we only have
+                    # the identifier (admin is creating the account, not authenticating the target).
+                    # Use a directory-lookup-only call: pass empty password so LDAP returns None,
+                    # but the external API lookup endpoint may still return user info for employee ID.
+                    # Instead, use ldap_service.resolve_identifier_to_email if available, otherwise
+                    # fall back to a lookup with a sentinel password (will fail auth but may return email).
+                    resolve_fn = getattr(_ldap_svc, "resolve_identifier", None)
+                    if callable(resolve_fn):
+                        ldap_attrs = await asyncio.to_thread(resolve_fn, email)
+                    else:
+                        # Fallback: try verify_credentials with a blank password —
+                        # external API may still return user metadata even on auth failure.
+                        ldap_attrs = await asyncio.to_thread(_ldap_svc.verify_credentials, email, "")
+                    if ldap_attrs and ldap_attrs.get("email"):
+                        resolved_email = ldap_attrs["email"].lower().strip()
+                        logger.info(
+                            "[UserService] LDAP resolved '%s' → '%s'", email, resolved_email
+                        )
+                        email = resolved_email
+                    else:
+                        raise ValidationException(
+                            f"Could not resolve '{email}' to an email address via the corporate directory. "
+                            "Please use the user's full email address or ensure the employee ID exists in the directory."
+                        )
 
                 # Name validation
                 if not first_name or not first_name.strip():

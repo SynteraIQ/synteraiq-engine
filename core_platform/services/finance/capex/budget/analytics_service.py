@@ -214,6 +214,7 @@ class BudgetAnalyticsService(BaseService):
         account_id: UUID,
         fiscal_year: int,
         workspace_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         min_budget: Optional[Decimal] = None,
         max_budget: Optional[Decimal] = None,
         sort_by: str = "total_budget",
@@ -253,6 +254,14 @@ class BudgetAnalyticsService(BaseService):
                 workspace_id=workspace_id,
                 fiscal_year=fiscal_year,
             )
+
+            # Restrict to accessible departments for non-admin users
+            if department_ids:
+                dept_id_strings = {str(d) for d in department_ids}
+                department_allocations = [
+                    a for a in department_allocations
+                    if str(a.get("department_id") or a.get("id", "")) in dept_id_strings
+                ]
 
             # Filter by amount if specified
             if min_budget is not None or max_budget is not None:

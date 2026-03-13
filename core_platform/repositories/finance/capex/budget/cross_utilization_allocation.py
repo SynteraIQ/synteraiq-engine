@@ -117,7 +117,8 @@ class CrossUtilizationAllocationRepository(BaseRepository[CrossUtilizationAlloca
     async def list_pending(
         self,
         request_id: Optional[UUID] = None,
-        department_id: Optional[UUID] = None
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None
     ) -> List:
         """
         List pending allocations for approval.
@@ -135,6 +136,8 @@ class CrossUtilizationAllocationRepository(BaseRepository[CrossUtilizationAlloca
             conditions.append(CrossUtilizationAllocation.request_id == request_id)
         if department_id:
             conditions.append(CrossUtilizationAllocation.donor_department_id == department_id)
+        elif department_ids:
+            conditions.append(CrossUtilizationAllocation.donor_department_id.in_(department_ids))
 
         stmt = select(CrossUtilizationAllocation).where(and_(*conditions))
         stmt = self._apply_soft_delete_filter(stmt)
