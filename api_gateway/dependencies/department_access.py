@@ -4,10 +4,11 @@ Department access control helpers.
 Provides a single reusable function that encapsulates the department-scoping
 pattern used across all finance/capex routers:
 
-  - Admin users (empty accessible_dept_ids): no restriction, see everything.
-  - Non-admin users: restricted to their DepartmentMembership rows.
+  - Admin users (get_user_accessible_departments returns None): no restriction.
+  - Non-admin users: restricted to their active DepartmentMembership rows.
     - If caller supplied a department_id filter, validate it is in their list.
     - If no filter supplied, automatically scope to their accessible departments.
+  - Non-admin users with NO department memberships: sees nothing (empty result).
 
 Usage in a router:
     from api_gateway.dependencies.department_access import resolve_department_access
@@ -27,6 +28,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.core.user_context_service import UserContextService
 
 
+# Sentinel: a list with a single impossible UUID used to guarantee zero results
+# when a non-admin user has no department memberships configured.
+_ZERO_ACCESS: List[UUID] = []
+
+
 async def resolve_department_access(
     session: AsyncSession,
     user_id: UUID,
@@ -38,19 +44,20 @@ async def resolve_department_access(
     Returns:
         (effective_department_id, effective_department_ids)
 
-        Exactly one of the two will be non-None when scoping applies:
-        - effective_department_id  : caller requested a specific dept and has access.
-        - effective_department_ids : no specific dept requested; scope to user's depts.
-        - Both None                : admin user — service should apply no dept filter.
+        - Both None              : admin user — service applies no dept filter.
+        - effective_dept_id only : caller requested a specific dept and has access.
+        - effective_dept_ids     : no specific dept requested; scope to user's depts.
+          If effective_dept_ids == [] the caller should return an empty result set.
 
     Raises:
         HTTPException 403 if the caller requests a department they cannot access.
     """
     user_ctx = UserContextService(session)
-    accessible_dept_ids: List[UUID] = await user_ctx.get_user_accessible_departments(user_id)
+    # None → admin (no restriction); [] or [ids] → non-admin
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(user_id)
 
-    # Admin: empty list means "all departments"
-    if not accessible_dept_ids:
+    # Admin: None means "all departments" — no filter applied
+    if accessible_dept_ids is None:
         return requested_department_id, None
 
     # Non-admin with explicit department filter
@@ -62,5 +69,7 @@ async def resolve_department_access(
             )
         return requested_department_id, None
 
-    # Non-admin, no filter supplied → scope to their departments
+    # Non-admin (including empty membership list) → scope to their departments.
+    # If accessible_dept_ids == [] the service will receive an empty IN() clause
+    # and return zero rows, which is the correct behaviour.
     return None, accessible_dept_ids

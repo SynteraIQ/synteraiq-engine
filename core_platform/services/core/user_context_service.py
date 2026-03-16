@@ -58,7 +58,7 @@ class UserContextService(BaseService):
         # Filter for active memberships only
         return [m.workspace_id for m in memberships if m.status == 'active']
 
-    async def get_user_accessible_departments(self, user_id: UUID) -> List[UUID]:
+    async def get_user_accessible_departments(self, user_id: UUID) -> Optional[List[UUID]]:
         """
         Get departments user can access.
 
@@ -66,12 +66,13 @@ class UserContextService(BaseService):
             user_id: User ID to check
 
         Returns:
-            List[UUID]: List of department IDs user can access.
-                      Empty list means user is admin (can see all departments).
+            None  – user is an admin (no restriction; can see all departments).
+            []    – non-admin with no active department memberships (sees nothing).
+            [ids] – non-admin; list of accessible department UUIDs.
         """
         # Check if user has admin permission
         if await self._user_has_admin_permission(user_id):
-            return []  # Empty list = admin can see all departments
+            return None  # None = admin can see all departments
 
         # Get user's department memberships via repository
         memberships = await self._department_membership_repo.list_departments_for_user(user_id, active_only=True)

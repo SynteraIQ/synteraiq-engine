@@ -328,7 +328,8 @@ async def get_current_user_info(
     """
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    accessible_department_ids = [str(did) for did in accessible_dept_ids]
+    # None = admin (sees all); [] or [ids] = non-admin
+    accessible_department_ids = [str(did) for did in accessible_dept_ids] if accessible_dept_ids is not None else []
 
     response_data = AuthMapper.to_user_info_response(
         current_user=current_user,
@@ -354,7 +355,8 @@ async def get_current_user_accessible_departments(
     """
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    department_ids = [str(did) for did in accessible_dept_ids]
+    # None = admin (sees all); [] or [ids] = non-admin
+    department_ids = [str(did) for did in accessible_dept_ids] if accessible_dept_ids is not None else []
     handler = ServiceHandler(session, current_user)
     return handler.success_response(
         data={"department_ids": department_ids},

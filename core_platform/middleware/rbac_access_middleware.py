@@ -108,21 +108,23 @@ class RBACAccessMiddleware:
         # Regular user returns their workspace memberships
         return await self.user_context_service.get_user_workspace_memberships(user_id)
 
-    async def get_user_accessible_departments(self, user_id: UUID) -> List[UUID]:
+    async def get_user_accessible_departments(self, user_id: UUID) -> Optional[List[UUID]]:
         """
         Get list of departments user can access.
         Used by service layer for auto-filtering.
 
         Returns:
-            List of department UUIDs (empty list = admin with access to all)
+            None              – admin user (no restriction; can see all departments).
+            []                – non-admin with no active memberships (sees nothing).
+            [uuid, ...]       – non-admin; their accessible department UUIDs.
         """
         user = await self.user_context_service.get_user_with_permissions(user_id)
         if not user:
             return []
 
-        # Admin returns empty list (meaning: all departments)
+        # Admin returns None (meaning: no restriction)
         if 'system.admin' in user.permissions:
-            return []
+            return None
 
         # Regular user returns their department memberships
         return await self.user_context_service.get_user_department_memberships(user_id)

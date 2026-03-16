@@ -60,7 +60,7 @@ async def check_budget_availability(
 
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids and department_id not in accessible_dept_ids:
+    if accessible_dept_ids is not None and department_id not in accessible_dept_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this department"
@@ -126,10 +126,10 @@ async def search_budget_allocations(
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
 
-    # Enforce department access: admin sees all; non-admin restricted to accessible departments
+    # Enforce department access: admin (None) sees all; non-admin restricted to accessible departments
     effective_department_id = department_id
     effective_department_ids = None
-    if accessible_dept_ids:
+    if accessible_dept_ids is not None:
         if department_id:
             if department_id not in accessible_dept_ids:
                 raise HTTPException(
@@ -140,7 +140,7 @@ async def search_budget_allocations(
         else:
             effective_department_ids = accessible_dept_ids
             effective_department_id = None
-    # else: admin (empty list) - no restriction, use request params as-is
+    # else: admin (None) - no restriction, use request params as-is
 
     service_result = await handler.execute_service(
         service_class=BudgetQueryService,
@@ -233,7 +233,7 @@ async def get_budget_allocation(
 
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids:
+    if accessible_dept_ids is not None:
         alloc_dept = service_result.data.get("department_id")
         if alloc_dept:
             alloc_dept_uuid = UUID(str(alloc_dept)) if isinstance(alloc_dept, str) else alloc_dept
@@ -365,7 +365,7 @@ async def get_projects_with_available_budget(
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
     effective_department_id = department_id
-    if accessible_dept_ids:
+    if accessible_dept_ids is not None:
         if department_id is not None:
             if department_id not in accessible_dept_ids:
                 raise HTTPException(
@@ -373,10 +373,7 @@ async def get_projects_with_available_budget(
                     detail="You do not have access to this department"
                 )
         else:
-            # Non-admin with no filter: restrict to first department or pass list if service supports it
-            # AOPProjectService.get_projects_with_budget accepts single department_id; call per dept or pass None for "all my depts"
-            # For "all my depts" we pass None and filter results by accessible_dept_ids in memory, or service could accept department_ids
-            effective_department_id = None  # Will filter results to accessible depts below if needed
+            effective_department_id = None  # Will filter results to accessible depts below
     handler = ServiceHandler(session, current_user)
 
     logger.info(
@@ -409,7 +406,7 @@ async def get_projects_with_available_budget(
     # Mapper adds display fields (presentation logic)
     # Service returns projects list directly in result.data
     projects = result.data if isinstance(result.data, list) else []
-    if accessible_dept_ids and effective_department_id is None:
+    if accessible_dept_ids is not None and effective_department_id is None:
         accessible_set = {str(d) for d in accessible_dept_ids}
         projects = [p for p in projects if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     currency = 'INR'  # TODO: Get currency from workspace settings
@@ -443,7 +440,7 @@ async def get_projects_with_available_budget_grouped(
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
     effective_department_id = department_id
-    if accessible_dept_ids:
+    if accessible_dept_ids is not None:
         if department_id is not None:
             if department_id not in accessible_dept_ids:
                 raise HTTPException(
@@ -482,7 +479,7 @@ async def get_projects_with_available_budget_grouped(
 
     # Group projects by department
     projects_list = result.data if isinstance(result.data, list) else []
-    if accessible_dept_ids and effective_department_id is None:
+    if accessible_dept_ids is not None and effective_department_id is None:
         accessible_set = {str(d) for d in accessible_dept_ids}
         projects_list = [p for p in projects_list if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     dept_groups = defaultdict(list)
@@ -555,7 +552,7 @@ async def get_project_budget(
 
     user_ctx = UserContextService(session)
     accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids and department_id is not None and department_id not in accessible_dept_ids:
+    if accessible_dept_ids is not None and department_id is not None and department_id not in accessible_dept_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this department"
