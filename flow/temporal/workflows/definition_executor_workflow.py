@@ -927,12 +927,13 @@ class DefinitionExecutorWorkflow:
                             if isinstance(decided_at, str):
                                 decided_at = datetime.fromisoformat(decided_at.replace('Z', '+00:00')).replace(tzinfo=None)
 
+                    rejection_reason = (decision_obj.comment or "") if decision_obj else ""
                     await self._update_step_status(
                         step_id=step.id,
                         status="rejected",
                         started_at=decided_at if decided_at else step_end_time.replace(tzinfo=None),
                         completed_at=step_end_time.replace(tzinfo=None),
-                        result={"decision": "rejected", "actor_id": actor_id}
+                        result={"decision": "rejected", "actor_id": actor_id, "rejection_reason": rejection_reason}
                     )
                     await self._update_state()
 
@@ -996,11 +997,18 @@ class DefinitionExecutorWorkflow:
             # Update step status based on step type
             # Approval steps should be marked as "approved", others as "completed"
             step_status = "approved" if step.type.value == "approval" and approval_decision == "approved" else "completed"
+            merged_result = dict(result.outputs) if result.outputs else {}
+            if step.type.value == "approval" and approval_decision == "approved":
+                decision_obj = self._approval_decisions.get(step.id)
+                if decision_obj:
+                    merged_result["approval_notes"] = decision_obj.comment or ""
+                    merged_result["decision"] = "approved"
+                    merged_result["actor_id"] = str(decision_obj.actor_id) if decision_obj.actor_id else None
             await self._update_step_status(
                 step_id=step.id,
                 status=step_status,
                 completed_at=step_end_time.replace(tzinfo=None),
-                result=result.outputs
+                result=merged_result
             )
 
             # Note: Parent chain completion check is done in main loop after step execution

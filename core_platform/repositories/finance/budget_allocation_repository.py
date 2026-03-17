@@ -427,6 +427,7 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
     ) -> Optional[BudgetAllocation]:
         """
         Find budget allocation for a specific AOP project and fiscal year.
+        If multiple rows exist (e.g. legacy duplicates), returns the first to avoid MultipleResultsFound.
 
         Args:
             aop_project_id: AOP Project UUID
@@ -441,10 +442,40 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
                 BudgetAllocation.fiscal_year == fiscal_year,
                 BudgetAllocation.is_active == True
             )
-        )
+        ).limit(1)
 
         result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
+        return result.scalars().first()
+
+    async def find_by_natural_key(
+        self,
+        account_id: UUID,
+        workspace_id: UUID,
+        fiscal_year: int,
+        department_id: Optional[UUID],
+        category: str,
+        budget_type: str,
+    ) -> Optional[BudgetAllocation]:
+        """
+        Find budget allocation by the unique constraint natural key.
+        Used to avoid duplicate key violations when creating project-level allocations.
+        If multiple rows exist (e.g. legacy duplicates), returns the first to avoid MultipleResultsFound.
+        """
+        filters = [
+            BudgetAllocation.account_id == account_id,
+            BudgetAllocation.workspace_id == workspace_id,
+            BudgetAllocation.fiscal_year == fiscal_year,
+            BudgetAllocation.category == category,
+            BudgetAllocation.budget_type == budget_type,
+            BudgetAllocation.is_active == True,
+        ]
+        if department_id is None:
+            filters.append(BudgetAllocation.department_id.is_(None))
+        else:
+            filters.append(BudgetAllocation.department_id == department_id)
+        stmt = select(BudgetAllocation).where(and_(*filters)).limit(1)
+        result = await self.session.execute(stmt)
+        return result.scalars().first()
 
     async def find_by_proposal_context(
         self,

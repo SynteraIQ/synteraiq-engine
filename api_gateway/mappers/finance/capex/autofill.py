@@ -7,6 +7,7 @@ Following the architecture pattern:
 - No business logic, only transformation
 """
 
+import re
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
@@ -181,17 +182,29 @@ class AutofillMapper:
     
     @staticmethod
     def _extract_cost(data: Dict[str, Any]) -> float:
-        """Extract and validate cost value"""
+        """Extract and validate cost value; normalizes ranges/lists to a single number."""
         raw_estimated = data.get('estimated_cost')
         raw_budget = data.get('budget_requested')
-        
-        estimated_cost = raw_estimated or raw_budget or 0
-        
-        # Check for invalid values
-        if estimated_cost and (estimated_cost == -1 or estimated_cost == '-1' or estimated_cost < 0):
-            estimated_cost = 0
-            
-        return estimated_cost
+        raw = raw_estimated or raw_budget or 0
+
+        if isinstance(raw, (int, float)):
+            val = float(raw)
+        elif isinstance(raw, str):
+            s = raw.replace(",", "").strip()
+            try:
+                val = float(s)
+            except ValueError:
+                first = re.search(r"[\d.]+", s)
+                val = float(first.group(0)) if first else 0.0
+        elif isinstance(raw, (list, tuple)) and raw:
+            first = raw[0]
+            val = float(first) if isinstance(first, (int, float)) else 0.0
+        else:
+            val = 0.0
+
+        if val == -1 or val < 0:
+            val = 0.0
+        return val
     
     @staticmethod
     def _extract_roi(data: Dict[str, Any]) -> Optional[str]:

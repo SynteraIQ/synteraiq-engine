@@ -126,6 +126,7 @@ class StepRunMapper(BaseDisplayMapper):
         outputs = result_data.get("outputs") or {}
         rejection_reason = result_data.get("rejection_reason") or outputs.get("rejection_reason")
         hold_reason = result_data.get("hold_reason") or outputs.get("hold_reason")
+        approval_notes = result_data.get("approval_notes") or outputs.get("approval_notes") or result_data.get("comment")
 
         submitted_by_id = None
         submitted_by_name = None
@@ -221,7 +222,8 @@ class StepRunMapper(BaseDisplayMapper):
             'can_delegate': can_delegate,
             'can_comment': can_comment,
 
-            # Rejection/hold reasons for workflow timeline
+            # Rejection/hold/approval reasons and notes for workflow timeline
             'rejection_reason': rejection_reason,
             'hold_reason': hold_reason,
+            'approval_notes': approval_notes,
         }

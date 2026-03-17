@@ -88,8 +88,19 @@ class EmailService(BaseService):
             except Exception as e:
                 logger.error(f"Failed to initialize SendGrid: {str(e)}")
 
+        # Mail API (external HTTP sendMail endpoint)
+        self.mail_api_url = (getattr(settings, "MAIL_API_URL", None) or "").strip()
+        self.mail_api_enabled = bool(self.mail_api_url)
+        if self.mail_api_enabled:
+            logger.info("Mail API email service enabled: %s", self.mail_api_url.split("/")[0] + "/...")
+
         # Determine if any email provider is available
-        self.enabled = self.azure_email_enabled or self.smtp_enabled or bool(self.sg)
+        self.enabled = (
+            self.mail_api_enabled
+            or self.azure_email_enabled
+            or self.smtp_enabled
+            or bool(self.sg)
+        )
         if not self.enabled:
             logger.warning("No email provider configured - email service disabled")
     
@@ -319,6 +330,21 @@ class EmailService(BaseService):
         Returns:
             Dictionary with send result
         """
+        # Use Mail API if configured (e.g. GHIAL sendMail endpoint)
+        if self.mail_api_enabled:
+            try:
+                return await self._send_via_mail_api(
+                    to_email=to_email,
+                    subject=subject,
+                    html_content=html_content,
+                    text_content=text_content,
+                    template_type=template_type,
+                    attachments=attachments,
+                )
+            except Exception as e:
+                logger.warning(f"Mail API email failed, trying fallback: {e}")
+                # Fall through to Azure / SMTP / SendGrid
+
         # Use Azure email if enabled
         if self.azure_email_enabled:
             try:
@@ -483,6 +509,69 @@ class EmailService(BaseService):
                     }
             
             raise ExternalServiceException(f"Email delivery failed: {str(e)}")
+
+    async def _send_via_mail_api(
+        self,
+        to_email: str,
+        subject: str,
+        html_content: str,
+        text_content: str,
+        template_type: str,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send email via external Mail API (HTTP multipart POST, e.g. GHIAL sendMail).
+
+        Args:
+            to_email: Recipient email address
+            subject: Email subject
+            html_content: HTML email content
+            text_content: Plain text email content (fallback)
+            template_type: Email template type for tracking
+            attachments: Optional list of {"filename", "content" (base64 or bytes), "type"}
+
+        Returns:
+            Dictionary with send result
+        """
+        from core_platform.services.mail_api_client import send_mail as mail_api_send
+
+        if not to_email or not subject:
+            raise ValidationException("Email address and subject are required")
+        if not html_content and not text_content:
+            raise ValidationException("Either HTML or text content is required")
+
+        message = html_content if html_content else text_content
+        attach_tuples: Optional[List[tuple]] = None
+        if attachments:
+            attach_tuples = []
+            for a in attachments:
+                content = a.get("content")
+                if isinstance(content, str):
+                    import base64
+                    content = base64.b64decode(content)
+                elif not isinstance(content, bytes):
+                    continue
+                filename = a.get("filename", "attachment")
+                attach_tuples.append((filename, content))
+
+        result = await mail_api_send(
+            to=[to_email],
+            subject=subject,
+            message=message,
+            cc=None,
+            bcc=None,
+            attachments=attach_tuples,
+        )
+        if not result.get("success"):
+            raise ExternalServiceException(
+                result.get("error", "Mail API delivery failed")
+            )
+        return {
+            "success": True,
+            "message": "Email sent successfully via Mail API",
+            "message_id": result.get("message_id"),
+            "provider": "mail_api",
+        }
     
     async def _send_via_azure(
         self,

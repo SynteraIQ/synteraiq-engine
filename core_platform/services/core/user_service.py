@@ -1383,24 +1383,29 @@ class UserService(BaseService):
                 updated_by=user_id
             )
 
-            # Emit audit event
-            try:
-                event_service = EventStoreService(self.session)
-                await event_service.store_event(
-                    event_type="user.password_changed",
-                    entity_type="user",
-                    entity_id=user_id,
-                    account_id=user.account_id,
-                    payload={
-                        "user_id": str(user_id),
-                        "email": user.email,
-                        "changed_by_self": True
-                    },
-                    actor_id=user_id,
-                    metadata={"request_id": request_id} if request_id else None
-                )
-            except Exception as e:
-                logger.warning(f"Failed to emit audit event for password change: {e}")
+            # Emit audit event (account_id from user's first non-deleted account membership)
+            account_id_for_audit = next(
+                (m.account_id for m in (user.account_memberships or []) if getattr(m, "deleted_at", None) is None),
+                None,
+            )
+            if account_id_for_audit:
+                try:
+                    event_service = EventStoreService(self.session)
+                    await event_service.store_event(
+                        event_type="user.password_changed",
+                        entity_type="user",
+                        entity_id=user_id,
+                        account_id=account_id_for_audit,
+                        payload={
+                            "user_id": str(user_id),
+                            "email": user.email,
+                            "changed_by_self": True
+                        },
+                        actor_id=user_id,
+                        metadata={"request_id": request_id} if request_id else None
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to emit audit event for password change: {e}")
 
             logger.info(
                 f"Password changed for user: {user_id}",
@@ -1408,6 +1413,70 @@ class UserService(BaseService):
             )
 
             return True
+
+    async def change_user_password(
+        self,
+        *,
+        user_id: UUID,
+        account_id: UUID,
+        new_password: str,
+        request_id: Optional[str] = None,
+    ) -> bool:
+        """
+        Admin set user password (no current password check).
+        Caller must have user.password permission; account_id is used to ensure user belongs to account.
+        """
+        with LogContext(request_id=request_id):
+            user_repo = UserRepository(self.session)
+            membership_repo = AccountMembershipRepository(self.session)
+            user = await user_repo.get_by_id(user_id)
+            if not user:
+                raise ResourceNotFoundException(f"User {user_id} not found")
+            membership = await membership_repo.get(account_id, user_id)
+            if not membership:
+                raise UnauthorizedException("User does not belong to this account")
+
+            password_errors = self._validate_password_strength(new_password)
+            if password_errors:
+                raise ValidationException("; ".join(password_errors))
+
+            new_password_hash = hash_password(new_password)
+            await user_repo.update_by_id(
+                user_id,
+                password_hash=new_password_hash,
+                updated_by=user_id,
+            )
+            try:
+                event_service = EventStoreService(self.session)
+                await event_service.store_event(
+                    event_type="user.password_changed",
+                    entity_type="user",
+                    entity_id=user_id,
+                    account_id=account_id,
+                    payload={"user_id": str(user_id), "email": user.email, "changed_by_admin": True},
+                    actor_id=user_id,
+                    metadata={"request_id": request_id} if request_id else None,
+                )
+            except Exception as e:
+                logger.warning(f"Failed to emit audit event for admin password change: {e}")
+            logger.info("Admin password set for user: %s", user_id)
+            return True
+
+    async def change_own_password(
+        self,
+        *,
+        user_id: UUID,
+        current_password: str,
+        new_password: str,
+        request_id: Optional[str] = None,
+    ) -> bool:
+        """Change own password (verifies current password). Delegates to change_password."""
+        return await self.change_password(
+            user_id=user_id,
+            current_password=current_password,
+            new_password=new_password,
+            request_id=request_id,
+        )
 
     # ---------- User Queries ----------
 

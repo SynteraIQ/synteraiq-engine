@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.context_resolver import resolve_context, ResolvedContext
+from api_gateway.dependencies.department_access import resolve_department_access
 from core_platform.db.async_session import get_async_session
 from api_gateway.validators.finance.capex.approval import ApprovalValidator
 from api_gateway.mappers.finance.capex.approval import ApprovalMapper
@@ -73,6 +74,7 @@ async def search_approvals_get(
     # Filters
     status: Optional[str] = Query(None, description="Filter by status"),
     category: Optional[str] = Query(None, description="Filter by category (budgeted/unbudgeted)"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department (non-admin: must be in your departments)"),
     level: Optional[str] = Query(None, description="Filter by approval level"),
     approver_id: Optional[UUID] = Query(None, description="Filter by approver"),
     entity_type: Optional[str] = Query(None, description="Filter by entity type"),
@@ -90,9 +92,14 @@ async def search_approvals_get(
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Search approvals with query parameters."""
+    """Search approvals with query parameters. Non-admin users see only approvals for proposals in their departments."""
 
     handler = ServiceHandler(session, current_user)
+
+    # Enforce department access: admin sees all; non-admin restricted to their memberships
+    effective_dept_id, effective_dept_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
 
     # ✅ Use ApprovalQueryService (orchestrates proposal + workflow)
     # Single service call = Single RBAC check (no security holes!)
@@ -105,6 +112,8 @@ async def search_approvals_get(
         my_approvals=my_approvals,
         status=status,
         category=category,
+        department_id=effective_dept_id,
+        department_ids=effective_dept_ids,
         search_term=search,
         limit=page_size,
         offset=(page - 1) * page_size
@@ -129,6 +138,8 @@ async def search_approvals_get(
         filters_applied["status"] = status
     if category:
         filters_applied["category"] = category
+    if department_id:
+        filters_applied["department_id"] = str(department_id)
     if level:
         filters_applied["level"] = level
     if approver_id:

@@ -18,6 +18,7 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.utils.audit import audit_logger, AuditAction
 from api_gateway.middleware.authorization import PermissionChecker
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.cache import add_cache_headers, CacheControl
 from api_gateway.middleware.rate_limit import limiter
@@ -41,6 +42,18 @@ from core_platform.services.core.user_role_service import UserRoleService
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/roles", tags=["Roles"])
+
+
+def _log_integrity_error(e: IntegrityError, operation: str, role_name: Optional[str] = None) -> None:
+    """Log IntegrityError with optional PG details for diagnostics."""
+    orig = getattr(e, "orig", None)
+    pgcode = getattr(orig, "pgcode", None) if orig else None
+    name_ctx = f" name={role_name!r}" if role_name else ""
+    logger.warning(
+        "Constraint violation on %s%s: %s (pgcode=%s)",
+        operation, name_ctx, e, pgcode,
+        exc_info=False,
+    )
 
 
 # ============================================================================
@@ -200,7 +213,18 @@ async def create_role(
             created_by=current_user.id
         )
 
-        # Note: Transaction auto-commits via get_async_session dependency
+        # Commit before returning so any commit failure (e.g. constraint) is surfaced
+        # before the client receives success; dependency cleanup commit is then a no-op.
+        try:
+            await session.commit()
+            logger.info("Role created and committed: %s (%s)", role.name, role.id)
+        except IntegrityError as e:
+            await session.rollback()
+            _log_integrity_error(e, "role create", validated_data.get("name"))
+            raise HTTPException(
+                status_code=409,
+                detail="Role with this name or slug already exists for this account. Use a different name or edit the existing role."
+            ) from e
 
         # Audit log role creation (non-blocking)
         try:
@@ -233,6 +257,12 @@ async def create_role(
 
     except DuplicateResourceException as e:
         raise HTTPException(status_code=409, detail=str(e))
+    except IntegrityError as e:
+        _log_integrity_error(e, "role create", None)
+        raise HTTPException(
+            status_code=409,
+            detail="Role with this name or slug already exists for this account. Use a different name or edit the existing role."
+        ) from e
     except ValidationException as e:
         raise HTTPException(status_code=422, detail=str(e))
     except HTTPException:

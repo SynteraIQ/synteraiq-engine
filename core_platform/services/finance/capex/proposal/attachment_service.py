@@ -320,8 +320,8 @@ class AttachmentService(BaseService):
             )
             raise ResourceNotFoundException("Proposal not found or access denied", "proposal")
 
-        # Check if proposal is in editable state
-        if proposal.status not in ['draft', 'returned']:
+        # Check if proposal is in editable state (on_hold allows initiator to attach documents)
+        if proposal.status not in ['draft', 'returned', 'on_hold']:
             self.logger.warning(
                 "File upload rejected - proposal not in editable state",
                 extra={
@@ -329,7 +329,7 @@ class AttachmentService(BaseService):
                     'validation_type': 'proposal_not_editable',
                     'proposal_id': str(proposal_id),
                     'proposal_status': proposal.status,
-                    'allowed_statuses': ['draft', 'returned'],
+                    'allowed_statuses': ['draft', 'returned', 'on_hold'],
                     'account_id': str(account_id),
                     'workspace_id': str(workspace_id)
                 }

@@ -1263,6 +1263,24 @@ class ProposalListItemResponse(BaseResponse):
     )
     approver_name: Optional[str] = None
 
+    # ========== Project Management (for list/edit) ==========
+    pm_name: Optional[str] = Field(
+        None,
+        description="Project Manager name"
+    )
+    proposed_start_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project start date"
+    )
+    proposed_end_date: Optional[datetime] = Field(
+        None,
+        description="Proposed project end date"
+    )
+    total_budget: Optional[Decimal] = Field(
+        None,
+        description="Total project budget (same currency as amount)"
+    )
+
     # ========== Dates ==========
     # Raw timestamps (ISO format)
     created_at: datetime = Field(

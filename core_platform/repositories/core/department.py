@@ -5,7 +5,7 @@ Department Repository - Data access layer for department entities
 from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 
-from sqlalchemy import select, and_, or_, func
+from sqlalchemy import select, and_, or_, func, false
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
@@ -78,7 +78,8 @@ class DepartmentRepository(BaseRepository[Department]):
         search: Optional[str] = None,
         is_active: Optional[bool] = None,
         parent_id: Optional[UUID] = None,
-        department_id: Optional[UUID] = None
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None
     ) -> Tuple[List[Department], int, int]:
         """
         Get departments by account with pagination.
@@ -91,6 +92,7 @@ class DepartmentRepository(BaseRepository[Department]):
             is_active: Filter by active status
             parent_id: Filter by parent department
             department_id: Filter by specific department ID
+            department_ids: Filter to these department IDs (e.g. user's accessible departments)
 
         Returns:
             Tuple of (departments, total_count, total_pages)
@@ -115,6 +117,12 @@ class DepartmentRepository(BaseRepository[Department]):
 
         if department_id is not None:
             base_stmt = base_stmt.where(Department.id == department_id)
+
+        if department_ids is not None:
+            if len(department_ids) == 0:
+                base_stmt = base_stmt.where(false())  # no access => zero rows
+            else:
+                base_stmt = base_stmt.where(Department.id.in_(department_ids))
 
         if search:
             search_filter = build_tokenized_search(
@@ -149,12 +157,15 @@ class DepartmentRepository(BaseRepository[Department]):
 
         return departments, total_count, total_pages
 
-    async def get_department_hierarchy(self, account_id: UUID) -> List[Department]:
+    async def get_department_hierarchy(
+        self, account_id: UUID, department_ids: Optional[List[UUID]] = None
+    ) -> List[Department]:
         """
         Get all departments for an account in hierarchical order.
 
         Args:
             account_id: Account ID
+            department_ids: If set, only return these departments (for non-admin filtering)
 
         Returns:
             List of departments ordered hierarchically
@@ -164,7 +175,13 @@ class DepartmentRepository(BaseRepository[Department]):
                 Department.account_id == account_id,
                 Department.deleted_at.is_(None)
             )
-        ).options(
+        )
+        if department_ids is not None:
+            if len(department_ids) == 0:
+                stmt = stmt.where(false())
+            else:
+                stmt = stmt.where(Department.id.in_(department_ids))
+        stmt = stmt.options(
             selectinload(Department.parent),
             selectinload(Department.manager),
             selectinload(Department.children)

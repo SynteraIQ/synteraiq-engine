@@ -18,7 +18,10 @@ class SendNotificationInput(BaseModel):
     user_ids: List[str] = Field(..., description="User IDs to notify")
     subject: str = Field(..., description="Notification subject")
     message: str = Field(..., description="Notification message")
-    notification_type: str = Field(default="email", description="email or in_app")
+    notification_type: str = Field(
+        default="email",
+        description="email, in_app, or email_and_in_app (sends both)",
+    )
     priority: str = Field(default="normal", description="normal or high")
     metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
 
@@ -56,35 +59,72 @@ class SendNotificationTool(BaseTool[SendNotificationInput, SendNotificationOutpu
         try:
             async with AsyncSessionLocal() as session:
                 notification_service = NotificationService(session)
-                
+                send_in_app = inputs.notification_type in ("in_app", "email_and_in_app")
+                send_email = inputs.notification_type in ("email", "email_and_in_app")
+
                 for user_id_str in inputs.user_ids:
                     try:
                         user_id = UUID(user_id_str)
-                        
-                        notification_type_map = {
-                            "email": "info",
-                            "in_app": "info"
-                        }
-                        notification_type = notification_type_map.get(inputs.notification_type, "info")
-                        
-                        notification = await notification_service.create_notification(
-                            user_id=user_id,
-                            notification_type=notification_type,
-                            title=inputs.subject,
-                            message=inputs.message,
-                            category="workflow",
-                            priority=inputs.priority,
-                            metadata=inputs.metadata or {},
-                            send_realtime=True
-                        )
-                        
-                        notification_ids.append(str(notification.id))
-                        self.logger.info(f"Created notification {notification.id} for user {user_id}")
-                        
+                        if send_in_app:
+                            notification_type_map = {
+                                "email": "info",
+                                "in_app": "info",
+                                "email_and_in_app": "info",
+                            }
+                            notif_type = notification_type_map.get(
+                                inputs.notification_type, "info"
+                            )
+                            notification = await notification_service.create_notification(
+                                user_id=user_id,
+                                notification_type=notif_type,
+                                title=inputs.subject,
+                                message=inputs.message,
+                                category="workflow",
+                                priority=inputs.priority,
+                                metadata=inputs.metadata or {},
+                                send_realtime=True,
+                            )
+                            notification_ids.append(str(notification.id))
+                            self.logger.info(
+                                f"Created notification {notification.id} for user {user_id}"
+                            )
                     except Exception as e:
-                        self.logger.error(f"Failed to create notification for {user_id_str}: {e}", exc_info=True)
+                        self.logger.error(
+                            f"Failed to create notification for {user_id_str}: {e}",
+                            exc_info=True,
+                        )
                         failed_users.append(user_id_str)
-                
+
+                if send_email and inputs.user_ids:
+                    try:
+                        from core_platform.services.notification_dispatcher import (
+                            NotificationDispatcher,
+                        )
+                        from core_platform.entities.core.notification_types import (
+                            NotificationType,
+                            NotificationChannel,
+                        )
+                        recipient_uuids = []
+                        for u in inputs.user_ids:
+                            try:
+                                recipient_uuids.append(UUID(u))
+                            except ValueError:
+                                pass
+                        if recipient_uuids:
+                            dispatcher = NotificationDispatcher(session)
+                            await dispatcher.dispatch(
+                                notification_type=NotificationType.APPROVAL_ASSIGNED,
+                                recipients=recipient_uuids,
+                                context=inputs.metadata or {},
+                                channels=[NotificationChannel.EMAIL],
+                                subject_override=inputs.subject,
+                                message_override=inputs.message,
+                            )
+                    except Exception as e:
+                        self.logger.warning(
+                            f"Failed to send email via dispatcher (in-app may still be sent): {e}"
+                        )
+
                 self.logger.info(
                     f"Successfully sent {len(notification_ids)} notifications, "
                     f"{len(failed_users)} failed"

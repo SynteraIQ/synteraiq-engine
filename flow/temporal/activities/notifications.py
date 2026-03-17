@@ -152,24 +152,68 @@ async def _send_email(
 ) -> Dict[str, Any]:
     """
     Send email notification.
-    
-    In production, this would integrate with an email service like
-    SendGrid, AWS SES, or similar.
+
+    When MAIL_API_URL is set, uses the Mail API HTTP client (e.g. GHIAL sendMail).
+    If recipient looks like a user ID (UUID), resolves to email via DB.
+    Otherwise treats recipient as email address. If Mail API is not configured,
+    returns simulated success for backward compatibility.
     """
     logger.debug(f"[Notifications] Sending email to {recipient}")
-    
-    # TODO: Implement actual email sending
-    # For now, simulate success
-    
-    # In production:
-    # from sendgrid import SendGridAPIClient
-    # sg = SendGridAPIClient(api_key=settings.SENDGRID_API_KEY)
-    # response = sg.send(mail)
-    
+
+    try:
+        from core_platform.config import settings
+        mail_api_url = (getattr(settings, "MAIL_API_URL", None) or "").strip()
+    except Exception:
+        mail_api_url = ""
+
+    if not mail_api_url:
+        logger.debug("[Notifications] MAIL_API_URL not set - email simulated")
+        return {
+            "sent": True,
+            "message_id": f"email-{datetime.utcnow().timestamp()}",
+            "provider": "simulated",
+        }
+
+    to_email = recipient
+    # If recipient looks like a UUID, resolve to email
+    if recipient and len(recipient) == 36 and recipient.count("-") == 4:
+        try:
+            from uuid import UUID
+            from core_platform.db.async_session import AsyncSessionLocal
+            from core_platform.repositories.core.user import UserRepository
+            async with AsyncSessionLocal() as session:
+                repo = UserRepository(session)
+                user = await repo.get_by_id(UUID(recipient))
+                if user and getattr(user, "email", None):
+                    to_email = user.email
+        except Exception as e:
+            logger.warning(f"[Notifications] Could not resolve user {recipient} to email: {e}")
+
+    if not to_email or "@" not in str(to_email):
+        logger.warning(f"[Notifications] No valid email for recipient {recipient}")
+        return {
+            "sent": False,
+            "error": "No valid email address for recipient",
+        }
+
+    from core_platform.services.mail_api_client import send_mail as mail_api_send
+    result = await mail_api_send(
+        to=[to_email],
+        subject=subject,
+        message=message,
+        cc=None,
+        bcc=None,
+        attachments=None,
+    )
+    if result.get("success"):
+        return {
+            "sent": True,
+            "message_id": result.get("message_id"),
+            "provider": "mail_api",
+        }
     return {
-        "sent": True,
-        "message_id": f"email-{datetime.utcnow().timestamp()}",
-        "provider": "sendgrid"  # or "ses", "mailgun", etc.
+        "sent": False,
+        "error": result.get("error", "Mail API failed"),
     }
 
 

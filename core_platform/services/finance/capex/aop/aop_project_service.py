@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from decimal import Decimal
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import IntegrityError
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 # Removed deprecated audit_financial import - use @audit_event from core_platform.services.audit if needed
@@ -387,7 +388,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         except Exception as e:
             logger.error(f"Error creating AOP project: {e}", exc_info=True)
             return ServiceResult.error_result(
-                message="Failed to create AOP project",
+                message=f"Failed to create AOP project: {str(e)}",
                 errors=[f"System error: {str(e)}"]
             )
 
@@ -691,6 +692,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         priority: Optional[str] = None,
         fiscal_year: Optional[int] = None,
         unbudgeted_only: bool = False,
+        exclude_zero_planned: bool = False,
         limit: int = 100,
         offset: int = 0,
         sort_by: Optional[str] = "created_at",
@@ -699,6 +701,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         """
         List projects with filters using repository pagination.
         unbudgeted_only: when True, only projects with budget_type=unbudgeted (for proposal form when category is Unbudgeted).
+        exclude_zero_planned: when True and fiscal_year set, exclude projects with planned=0 for that FY (e.g. proposal dropdown).
 
         Args:
             account_id: Account UUID
@@ -744,6 +747,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 project_type=project_type,
                 fiscal_year=fiscal_year,  # Now properly handled in repository
                 unbudgeted_only=unbudgeted_only,
+                exclude_zero_planned=exclude_zero_planned,
                 search=search,
                 limit=limit,
                 offset=offset,
@@ -751,7 +755,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 sort_order=sort_order
             )
 
-            # Get total count with same filters (include fiscal_year/unbudgeted_only for accurate count)
+            # Get total count with same filters (include fiscal_year/unbudgeted_only/exclude_zero_planned for accurate count)
             total = await self._project_repo.count_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,
@@ -761,7 +765,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 project_type=project_type,
                 priority=priority,
                 fiscal_year=fiscal_year,
-                unbudgeted_only=unbudgeted_only
+                unbudgeted_only=unbudgeted_only,
+                exclude_zero_planned=exclude_zero_planned
             )
             total_pages = (total + page_size - 1) // page_size if total > 0 else 1
 
@@ -1511,10 +1516,27 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             aop_project_id=project.id,
             fiscal_year=year_entity.fiscal_year
         )
+        # Avoid unique constraint violation: one row per (account, workspace, fiscal_year, department, category, budget_type)
+        if not existing:
+            existing = await self._budget_repo.find_by_natural_key(
+                account_id=project.account_id,
+                workspace_id=project.workspace_id,
+                fiscal_year=year_entity.fiscal_year,
+                department_id=project.department_id,
+                category="project_budget",
+                budget_type="capex",
+            )
 
         if existing:
             # Update existing allocation - SYNC from AOPProjectYear (source of truth)
             logger.info(f"    → Budget allocation already exists: {existing.id}")
+
+            # If row was found by natural key (not by aop_project_id), link it to this project
+            if existing.aop_project_id != project.id:
+                existing.aop_project_id = project.id
+                existing.entity_type = "Project"
+                existing.entity_id = project.id
+                existing.description = f"Budget for AOP Project: {project.name} ({project.project_no})"
 
             # Store before values for movement tracking
             before_total = existing.total_budget
@@ -1623,8 +1645,17 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 updated_by=user_id
             )
 
-            self.session.add(budget_alloc)
-            await self.session.flush()  # Ensure budget_alloc.id is set for audit
+            try:
+                async with self.session.begin_nested():
+                    self.session.add(budget_alloc)
+                    await self.session.flush()  # Ensure budget_alloc.id is set for audit
+            except IntegrityError as e:
+                logger.warning(
+                    "Budget allocation unique constraint conflict (dept/year): %s; "
+                    "project created without budget allocation record.",
+                    e,
+                )
+                return
 
             try:
                 from core_platform.services.audit.entity_audit_writers import write_budget_allocation_audit

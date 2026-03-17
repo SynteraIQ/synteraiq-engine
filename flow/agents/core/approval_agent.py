@@ -257,7 +257,7 @@ Please review and approve or reject this request."""
                 "user_ids": approvers,
                 "subject": f"Approval Required: {entity_type}",
                 "message": message,
-                "notification_type": "in_app",  # This will save to DB
+                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
                 "priority": "high",
                 "metadata": {
                     "entity_type": entity_type,
@@ -527,7 +527,7 @@ Please review and make necessary changes before resubmitting."""
                 "user_ids": [str(submitter_id)],
                 "subject": subject,
                 "message": message,
-                "notification_type": "in_app",  # Save to database
+                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
                 "priority": "high",
                 "metadata": {
                     "entity_type": entity_type,
@@ -575,7 +575,7 @@ Please contact the approvers or resubmit your request."""
                 "user_ids": [str(submitter_id)],
                 "subject": f"⏱ Timeout: {entity_type} {entity_id}",
                 "message": message,
-                "notification_type": "in_app",  # Save to database
+                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
                 "priority": "high",
                 "metadata": {
                     "entity_type": entity_type,

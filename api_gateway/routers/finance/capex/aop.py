@@ -13,7 +13,7 @@ Endpoints:
 
 from typing import Optional, Dict, Any
 from uuid import UUID
-from fastapi import APIRouter, Query, File, UploadFile, Form, Depends
+from fastapi import APIRouter, Query, File, UploadFile, Form, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,6 +76,8 @@ async def create_project(
             data={"project_id": str(project.id), "project_no": project.project_no},
             message=result.message or "Project created successfully",
         )
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Create project error: {e}", exc_info=True)
         return handler.error_response(
@@ -94,6 +96,7 @@ async def list_projects(
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
     default_to_current_fy: bool = Query(False, description="Auto-filter to current fiscal year if fiscal_year not provided (for proposal form dropdown)"),
     unbudgeted_only: bool = Query(False, description="When true, only return projects with budget_type=unbudgeted (for proposal form when category is Unbudgeted)"),
+    exclude_zero_planned: bool = Query(False, description="When true, exclude projects with planned=0 for the fiscal year (e.g. for proposal dropdown)"),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by project type"),
@@ -160,6 +163,7 @@ async def list_projects(
             priority=priority,
             fiscal_year=effective_fiscal_year,
             unbudgeted_only=unbudgeted_only,
+            exclude_zero_planned=exclude_zero_planned,
             limit=page_size,
             offset=offset,
             sort_by=sort_by,

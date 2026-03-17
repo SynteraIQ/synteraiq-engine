@@ -123,6 +123,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         max_budget: Optional[Decimal] = None,
         fiscal_year: Optional[int] = None,
         unbudgeted_only: bool = False,
+        exclude_zero_planned: bool = False,  # When True, exclude projects with planned=0 for fiscal_year (e.g. proposal dropdown)
         budget_type: Optional[str] = None,  # 'budgeted' | 'unbudgeted' for explicit filter
         search: Optional[str] = None,
         limit: int = 100,
@@ -200,14 +201,17 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             if search_filter is not None:
                 stmt = stmt.where(search_filter)
 
-        # Fiscal year filter - join with AOPProjectYear
+        # Fiscal year filter - LEFT JOIN so projects with no AOPProjectYear row for this FY are included
         if fiscal_year is not None:
-            stmt = stmt.join(
+            stmt = stmt.outerjoin(
                 AOPProjectYear,
-                AOPProject.id == AOPProjectYear.project_id
-            ).where(
-                AOPProjectYear.fiscal_year == fiscal_year
+                and_(
+                    AOPProject.id == AOPProjectYear.project_id,
+                    AOPProjectYear.fiscal_year == fiscal_year
+                )
             )
+            if exclude_zero_planned:
+                stmt = stmt.where(AOPProjectYear.planned > 0)
             stmt = stmt.distinct()
 
         # Unbudgeted-only: filter by project budget_type (for unbudgeted proposal dropdown)
@@ -557,7 +561,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         project_type: Optional[str] = None,
         priority: Optional[str] = None,
         fiscal_year: Optional[int] = None,
-        unbudgeted_only: bool = False
+        unbudgeted_only: bool = False,
+        exclude_zero_planned: bool = False
     ) -> int:
         """
         Count projects for an account.
@@ -569,6 +574,7 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
             status: Optional status filter
             fiscal_year: Optional fiscal year (requires join with AOPProjectYear)
             unbudgeted_only: If True, count only projects with budget_type=unbudgeted
+            exclude_zero_planned: If True and fiscal_year set, count only projects with planned > 0 for that FY
 
         Returns:
             Count of projects
@@ -603,6 +609,8 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
                 AOPProjectYear,
                 AOPProject.id == AOPProjectYear.project_id
             ).where(AOPProjectYear.fiscal_year == fiscal_year)
+            if exclude_zero_planned:
+                stmt = stmt.where(AOPProjectYear.planned > 0)
         if unbudgeted_only:
             stmt = stmt.where(AOPProject.budget_type == 'unbudgeted')
 

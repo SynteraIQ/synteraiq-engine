@@ -76,6 +76,8 @@ class ApprovalQueryService:
         my_approvals: bool = False,  # ✅ Added parameter!
         status: Optional[str] = None,
         category: Optional[str] = None,
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         search_term: Optional[str] = None,
         limit: int = 20,
         offset: int = 0
@@ -86,8 +88,9 @@ class ApprovalQueryService:
         Flow:
         1. Fetch workflow runs
         2. Filter by user assignment (if my_approvals=True)
-        3. Batch fetch and enrich proposals
-        4. Return enriched proposals
+        3. Filter by department access (proposal.department_id in allowed set)
+        4. Batch fetch and enrich proposals
+        5. Return enriched proposals
 
         Args:
             user_id: User ID for filtering (None = all)
@@ -96,6 +99,8 @@ class ApprovalQueryService:
             my_approvals: If True, filter to workflows assigned to user
             status: Filter by workflow status
             category: Filter by proposal category
+            department_id: Filter by single department (admin or validated)
+            department_ids: Filter to these departments (non-admin); [] = none
             search_term: Search term
             limit: Page size
             offset: Page offset
@@ -104,9 +109,17 @@ class ApprovalQueryService:
             ServiceResult with list of enriched proposals
         """
         try:
+            # Non-admin with no department access → return empty
+            if department_ids is not None and len(department_ids) == 0:
+                return ServiceResult.success_result(
+                    message="No approvals in your departments",
+                    data={"items": [], "total": 0},
+                )
+
             logger.info(
                 f"Listing approvals for user={user_id}, workspace={workspace_id}, "
-                f"my_approvals={my_approvals}, status={status}, category={category}, search={search_term}"
+                f"my_approvals={my_approvals}, status={status}, category={category}, "
+                f"department_id={department_id}, department_ids={department_ids}, search={search_term}"
             )
 
             # If search_term provided, first find matching proposal IDs
@@ -132,6 +145,15 @@ class ApprovalQueryService:
                         data={'items': [], 'total': 0}
                     )
 
+            # When we filter in-memory (search, my_approvals, or department), fetch more then slice after
+            need_post_filter = bool(
+                matching_proposal_ids or my_approvals
+                or department_id is not None
+                or (department_ids is not None and len(department_ids) > 0)
+            )
+            fetch_limit = limit * 10 if need_post_filter else limit
+            fetch_offset = 0 if need_post_filter else offset
+
             # 1. Get workflow runs via WorkflowQueryService
             # Don't pass search_term to workflow query - we handle search via proposals above
             result = await self.workflow_query_service.list_workflow_runs(
@@ -142,8 +164,8 @@ class ApprovalQueryService:
                 search_term=None,  # Search handled above via proposals
                 sort_by='created_at',  # Sort by creation date
                 sort_order='desc',     # Most recent first
-                limit=limit * 10 if (my_approvals or matching_proposal_ids) else limit,  # Fetch more for filtering
-                offset=0 if matching_proposal_ids else offset  # Reset offset if filtering by search
+                limit=fetch_limit,
+                offset=fetch_offset,
             )
 
             if not result.success:
@@ -180,8 +202,30 @@ class ApprovalQueryService:
 
                 logger.info(f"Filtered to {len(workflow_runs)} workflows assigned to user")
 
-            # Apply pagination after all filtering (search + my_approvals)
-            if matching_proposal_ids or my_approvals:
+            # 3. Filter by department access (proposal.department_id in allowed set)
+            if department_id is not None or department_ids is not None:
+                proposal_ids_from_runs = [wr.entity_id for wr in workflow_runs]
+                if proposal_ids_from_runs:
+                    proposals_for_dept = await self.proposal_repo.find_by_ids(
+                        proposal_ids_from_runs, account_id
+                    )
+                    if department_id is not None:
+                        allowed_ids = {p.id for p in proposals_for_dept if p.department_id == department_id}
+                    else:
+                        dept_set = set(department_ids or [])
+                        allowed_ids = {
+                            p.id for p in proposals_for_dept
+                            if p.department_id is not None and p.department_id in dept_set
+                        }
+                    workflow_runs = [wr for wr in workflow_runs if wr.entity_id in allowed_ids]
+                    total = len(workflow_runs)
+                    logger.info(f"Filtered to {len(workflow_runs)} workflow runs by department access")
+                else:
+                    workflow_runs = []
+                    total = 0
+
+            # Apply pagination after all filtering (search + my_approvals + department)
+            if need_post_filter:
                 workflow_runs = workflow_runs[offset:offset + limit]
 
             logger.info(f"Returning {len(workflow_runs)} workflow runs (after pagination)")

@@ -80,15 +80,19 @@ class RoleService(BaseService):
                 "is_system": getattr(r, "is_system", None),
             }
 
+        now = datetime.now(timezone.utc)
         audit = RoleAuditLog(
             id=uuid4(),
             entity_id=role.id,
             action=action,
             performed_by=performed_by,
-            performed_at=datetime.now(timezone.utc),
+            performed_at=now,
             new_values=_snapshot(role),
             role_id=role.id,
             role_name=role.name,
+            # Legacy NOT NULL columns on role_audit_logs (table was created with changed_by/changed_at)
+            changed_by=performed_by,
+            changed_at=now,
         )
         session.add(audit)
 
@@ -1159,10 +1163,62 @@ class RoleService(BaseService):
             # Generate slug from name - remove special characters
             slug = name.lower().replace(' ', '_').replace('(', '').replace(')', '')
 
-            # Check if slug already exists using repository
-            slug_exists = await role_repo.get_by_slug(slug, account_id)
+            # Check if slug already exists (active roles only)
+            slug_exists = await role_repo.get_by_slug(slug, account_id, include_deleted=False)
             if slug_exists:
                 raise DuplicateResourceException(f"Role '{name}' already exists")
+
+            # If a soft-deleted role with this slug exists, restore and update instead of creating
+            existing_deleted = await role_repo.get_by_slug(slug, account_id, include_deleted=True)
+            if existing_deleted and getattr(existing_deleted, "deleted_at", None) is not None:
+                role = await role_repo.restore(existing_deleted.id)
+                if role is None:
+                    role = existing_deleted
+                    setattr(role, "deleted_at", None)
+                    if hasattr(role, "updated_at"):
+                        setattr(role, "updated_at", datetime.now(timezone.utc))
+                    if hasattr(role, "updated_by"):
+                        role.updated_by = created_by
+                    await session.flush()
+                role.name = name
+                role.description = description or role.description
+                role.updated_by = created_by
+                # Clear existing role_permissions so we can re-add from the request
+                if hasattr(role, "role_permissions") and role.role_permissions:
+                    for rp in list(role.role_permissions):
+                        await session.delete(rp)
+                    await session.flush()
+                # Re-add permissions (same logic as create path below)
+                if permissions:
+                    for perm_key in permissions:
+                        if not is_valid_permission(perm_key):
+                            raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
+                        existing_perm = await permission_repo.get_by_key(perm_key, account_id, include_deleted=False)
+                        if existing_perm:
+                            permission_entity = existing_perm
+                        else:
+                            existing_perm = await permission_repo.get_by_key(perm_key, account_id, include_deleted=True)
+                            if existing_perm:
+                                if getattr(existing_perm, "deleted_at", None) is not None:
+                                    permission_entity = await permission_repo.restore(existing_perm.id) or existing_perm
+                                    if permission_entity == existing_perm:
+                                        setattr(permission_entity, "deleted_at", None)
+                                        await session.flush()
+                                else:
+                                    permission_entity = existing_perm
+                            else:
+                                perm_metadata = get_permission_metadata(perm_key)
+                                permission_entity = await permission_repo.create(
+                                    key=perm_key,
+                                    description=perm_metadata.get("description", perm_key),
+                                    account_id=account_id,
+                                    created_by=created_by,
+                                )
+                        session.add(RolePermission(role_id=role.id, permission_id=permission_entity.id))
+                    await session.flush()
+                role = await role_repo.get_by_id_with_permissions(role.id)
+                logger.info(f"Restored soft-deleted role and updated: {role.name} ({role.id})")
+                return role
 
             # Create the role using repository
             role = await role_repo.create(
@@ -1186,25 +1242,47 @@ class RoleService(BaseService):
                         logger.warning(f"Invalid permission key (not in catalog): {perm_key}")
                         raise ValidationException(f"Invalid permission: {perm_key}. Permission not found in catalog.")
 
-                    # Try to find existing permission
-                    existing_perm = await permission_repo.get_by_key(perm_key, account_id)
+                    # Try to find existing permission (active first)
+                    existing_perm = await permission_repo.get_by_key(perm_key, account_id, include_deleted=False)
 
                     if existing_perm:
                         # Permission exists, link it
                         permission_entity = existing_perm
                         logger.debug(f"Found existing permission: {perm_key}")
                     else:
-                        # Permission doesn't exist, auto-create from catalog
-                        perm_metadata = get_permission_metadata(perm_key)
-                        logger.info(f"Auto-creating permission from catalog: {perm_key}")
+                        # Check for soft-deleted or race-created permission: DB unique on (account_id, key)
+                        # would block INSERT if we create while a deleted row exists.
+                        existing_perm = await permission_repo.get_by_key(perm_key, account_id, include_deleted=True)
+                        if existing_perm:
+                            if getattr(existing_perm, "deleted_at", None) is not None:
+                                permission_entity = await permission_repo.restore(existing_perm.id)
+                                if permission_entity is None:
+                                    permission_entity = existing_perm
+                                    setattr(permission_entity, "deleted_at", None)
+                                    if hasattr(permission_entity, "updated_at"):
+                                        setattr(permission_entity, "updated_at", datetime.now(timezone.utc))
+                                    if hasattr(permission_entity, "updated_by"):
+                                        permission_entity.updated_by = created_by
+                                    await session.flush()
+                                elif hasattr(permission_entity, "updated_by"):
+                                    permission_entity.updated_by = created_by
+                                    await session.flush()
+                                logger.info(f"Restored soft-deleted permission: {perm_key}")
+                            else:
+                                permission_entity = existing_perm
+                                logger.debug(f"Found existing permission (include_deleted): {perm_key}")
+                        else:
+                            # No existing row, create from catalog
+                            perm_metadata = get_permission_metadata(perm_key)
+                            logger.info(f"Auto-creating permission from catalog: {perm_key}")
 
-                        permission_entity = await permission_repo.create(
-                            key=perm_key,
-                            description=perm_metadata.get('description', perm_key),
-                            account_id=account_id,
-                            created_by=created_by
-                        )
-                        logger.info(f"Created permission entity: {perm_key}")
+                            permission_entity = await permission_repo.create(
+                                key=perm_key,
+                                description=perm_metadata.get('description', perm_key),
+                                account_id=account_id,
+                                created_by=created_by
+                            )
+                            logger.info(f"Created permission entity: {perm_key}")
 
                     # Create role-permission mapping
                     role_permission = RolePermission(
@@ -1222,7 +1300,7 @@ class RoleService(BaseService):
             # Reload role with permissions eagerly loaded (prevents lazy loading errors)
             role = await role_repo.get_by_id_with_permissions(role.id)
 
-            logger.info(f"Created role: {role.name} ({role.id})")
+            logger.info(f"Role prepared in session (pending commit): {role.name} ({role.id})")
 
             # Write to entity audit table (role_audit_logs) for Version History
             try:

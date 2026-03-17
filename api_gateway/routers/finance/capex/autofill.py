@@ -3,6 +3,7 @@
 CapEx Autofill Router - AI-powered document extraction and form filling.
 """
 
+import re
 import time
 import logging
 import asyncio
@@ -159,10 +160,15 @@ def _map_to_autofill_response(result: Dict[str, Any], processing_time_ms: int, f
     if isinstance(estimated_cost, (int, float)):
         est_val = float(estimated_cost)
     elif isinstance(estimated_cost, str):
+        s = estimated_cost.replace(",", "").strip()
         try:
-            est_val = float(estimated_cost.replace(",", ""))
+            est_val = float(s)
         except ValueError:
-            est_val = None
+            first_num = re.search(r"[\d.]+", s)
+            est_val = float(first_num.group(0)) if first_num else None
+    elif isinstance(estimated_cost, (list, tuple)) and estimated_cost:
+        first = estimated_cost[0]
+        est_val = float(first) if isinstance(first, (int, float)) else None
     else:
         est_val = None
 

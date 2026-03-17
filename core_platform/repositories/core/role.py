@@ -40,13 +40,16 @@ class RoleRepository(BaseRepository[Role]):
         self.current_user_id = current_user_id
         self.request_id = request_id
 
-    async def get_by_slug(self, slug: str, account_id: Optional[UUID] = None) -> Optional[Role]:
+    async def get_by_slug(
+        self, slug: str, account_id: Optional[UUID] = None, include_deleted: bool = False
+    ) -> Optional[Role]:
         """
         Get role by slug within an account.
 
         Args:
             slug: Role slug identifier
             account_id: Account ID for multi-tenancy
+            include_deleted: If True, include soft-deleted roles
 
         Returns:
             Role if found, None otherwise
@@ -56,6 +59,8 @@ class RoleRepository(BaseRepository[Role]):
             conditions.append(self.model.account_id == account_id)
 
         stmt = select(self.model).where(and_(*conditions))
+        if not include_deleted:
+            stmt = self._apply_soft_delete_filter(stmt)
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 

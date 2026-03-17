@@ -812,7 +812,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"  Old Amount: ₹{old_amount:,.2f} {proposal.currency}")
         logger.info(f"  New Amount: ₹{new_amount:,.2f} {proposal.currency}")
 
-        if proposal.status not in ["draft", "returned"]:
+        if proposal.status not in ["draft", "returned", "on_hold"]:
             logger.info(
                 f"  ⏭️ Skipped budget adjustment for status '{proposal.status}'",
                 extra={"proposal_id": str(proposal.id)},
@@ -2158,8 +2158,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             logger.warning(f"  Requested non-system updates: {[k for k in updates.keys() if k not in system_fields]}")
             raise ValueError(f"Proposal is locked and cannot be modified")
 
-        # Only allow non-system updates if proposal is in draft or returned status
-        if not is_system_update and proposal.status not in ["draft", "returned"]:
+        # Only allow non-system updates if proposal is in draft, returned, or on_hold status
+        # (on_hold is unlocked so initiator/GM can edit and attach documents)
+        if not is_system_update and proposal.status not in ["draft", "returned", "on_hold"]:
             logger.warning(f"[STATUS CHECK] Cannot update proposal in {proposal.status} status")
             raise ValueError(f"Cannot update proposal in {proposal.status} status")
 

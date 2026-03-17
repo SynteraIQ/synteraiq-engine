@@ -388,11 +388,13 @@ class AOPMapper(BaseDisplayMapper):
 
         # Populate year-specific budget fields when fiscal_year_filter is provided
         # These fields show budget from the matched AOPProjectYear (source of truth)
-        if fiscal_year_filter and hasattr(project, 'years') and project.years:
-            year_record = next(
-                (y for y in project.years if y.fiscal_year == fiscal_year_filter),
-                None
-            )
+        if fiscal_year_filter:
+            year_record = None
+            if hasattr(project, 'years') and project.years:
+                year_record = next(
+                    (y for y in project.years if y.fiscal_year == fiscal_year_filter),
+                    None
+                )
             if year_record:
                 # Use AOPProjectYear.available_amount property (planned - allocated - reserved)
                 fy_planned = float(year_record.planned or 0)
@@ -434,6 +436,16 @@ class AOPMapper(BaseDisplayMapper):
                     f"available={fy_available:,.0f}, allocated={fy_allocated:,.0f}, "
                     f"reserved={fy_reserved:,.0f}"
                 )
+            else:
+                # No AOPProjectYear row for this FY: set zero values so proposal dropdown can show these projects
+                project_dict['fiscal_year_filter'] = fiscal_year_filter
+                project_dict['fiscal_year_planned'] = 0.0
+                project_dict['fiscal_year_available'] = 0.0
+                project_dict['fiscal_year_allocated'] = 0.0
+                project_dict['fiscal_year_reserved'] = 0.0
+                zero_display = cls.format_currency(0.0, currency=currency, value_is_display_unit=True)
+                project_dict['fiscal_year_planned_display'] = zero_display
+                project_dict['fiscal_year_available_display'] = zero_display
 
         return AOPProjectResponse.model_validate(project_dict)
 

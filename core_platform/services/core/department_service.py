@@ -499,7 +499,8 @@ class DepartmentService(BaseService):
         page_size: int = 20,
         search: Optional[str] = None,
         is_active: Optional[bool] = None,
-        parent_id: Optional[UUID] = None
+        parent_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
         List departments with pagination and filtering.
@@ -511,6 +512,7 @@ class DepartmentService(BaseService):
             search: Search term for name or code
             is_active: Filter by active status
             parent_id: Filter by parent department
+            department_ids: If set, only return these departments (non-admin access)
 
         Returns:
             ServiceResult containing paginated department list
@@ -522,7 +524,8 @@ class DepartmentService(BaseService):
                 page_size=page_size,
                 search=search,
                 is_active=is_active,
-                parent_id=parent_id
+                parent_id=parent_id,
+                department_ids=department_ids
             )
 
             # Add member counts to each department
@@ -605,18 +608,23 @@ class DepartmentService(BaseService):
                 metadata={"department_id": str(department_id), "error_type": type(e).__name__}
             )
 
-    async def get_department_hierarchy(self, account_id: UUID) -> ServiceResult[List[Department]]:
+    async def get_department_hierarchy(
+        self, account_id: UUID, department_ids: Optional[List[UUID]] = None
+    ) -> ServiceResult[List[Department]]:
         """
         Get all departments for an account in hierarchical order.
 
         Args:
             account_id: Account ID
+            department_ids: If set, only return these departments (non-admin access)
 
         Returns:
             ServiceResult containing hierarchical department list
         """
         try:
-            departments = await self._repo.get_department_hierarchy(account_id)
+            departments = await self._repo.get_department_hierarchy(
+                account_id, department_ids=department_ids
+            )
             return ServiceResult.success_result("Operation successful", departments)
         except Exception as e:
             logger.error(f"Failed to get department hierarchy: {str(e)}", exc_info=True)

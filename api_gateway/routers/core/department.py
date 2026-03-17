@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.middleware.authorization import PermissionChecker
+from core_platform.services.core.user_context_service import UserContextService
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.core.department import DepartmentMapper
 from core_platform.services.core.department_service import DepartmentService
@@ -78,8 +79,7 @@ async def get_department(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get department by ID.
-
+    Get department by ID. Non-admin users may only access departments they belong to.
     Requires permission: department.read
     """
     handler = ServiceHandler(session, current_user)
@@ -94,6 +94,15 @@ async def get_department(
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "GET_ERROR"
+        )
+
+    # Enforce department access: non-admin may only view departments they have access to
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids is not None and service_result.data.id not in accessible_dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this department",
         )
 
     transformed = transform_department_entity_to_response(service_result.data)
@@ -194,6 +203,7 @@ async def search_departments(
 ) -> Dict[str, Any]:
     """
     Search and list departments with pagination and filtering.
+    Non-admin users see only departments they have access to (their memberships).
 
     Supports:
     - Text search across name, code, description
@@ -204,6 +214,10 @@ async def search_departments(
     """
     handler = ServiceHandler(session, current_user)
 
+    # Enforce department access: admin sees all; non-admin restricted to their departments
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
     service_result = await handler.execute_service(
         service_class=DepartmentService,
         method_name="list_departments",
@@ -212,7 +226,8 @@ async def search_departments(
         page_size=page_size,
         search=search,
         is_active=is_active,
-        parent_id=parent_id
+        parent_id=parent_id,
+        department_ids=accessible_dept_ids
     )
 
     if not service_result.success:
@@ -256,15 +271,20 @@ async def get_department_hierarchy(
 ) -> Dict[str, Any]:
     """
     Get department hierarchy for the account.
+    Non-admin users see only departments they have access to.
 
     Requires permission: department.read
     """
     handler = ServiceHandler(session, current_user)
 
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
     service_result = await handler.execute_service(
         service_class=DepartmentService,
         method_name="get_department_hierarchy",
-        account_id=current_user.account_id
+        account_id=current_user.account_id,
+        department_ids=accessible_dept_ids
     )
 
     if not service_result.success:
@@ -287,8 +307,7 @@ async def get_department_by_code(
     session: AsyncSession = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
-    Get department by code.
-
+    Get department by code. Non-admin users may only access departments they belong to.
     Department codes are unique within an account.
     Requires permission: department.read
     """
@@ -305,6 +324,15 @@ async def get_department_by_code(
         handler.error_response(
             message=service_result.message,
             code=service_result.errors[0] if service_result.errors else "GET_ERROR"
+        )
+
+    # Enforce department access
+    user_ctx = UserContextService(session)
+    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+    if accessible_dept_ids is not None and service_result.data.id not in accessible_dept_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this department",
         )
 
     transformed = DepartmentMapper.to_response_dict(service_result.data)

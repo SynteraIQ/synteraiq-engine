@@ -106,8 +106,11 @@ async def get_async_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         try:
             yield session
+            logger.debug("get_async_db: committing session")
             await session.commit()
-        except Exception:
+            logger.debug("get_async_db: commit completed")
+        except Exception as e:
+            logger.debug("get_async_db: rollback after %s", type(e).__name__)
             await session.rollback()
             raise
         finally:

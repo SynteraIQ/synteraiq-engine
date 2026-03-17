@@ -337,7 +337,7 @@ class CapExProposalWorkflowLifecycleHandler:
 
         Updates proposal:
         - Status: pending_approval → on_hold
-        - Keep locked (prevent editing)
+        - Unlock (is_locked = False) so initiator/GM can edit and attach documents
 
         Args:
             proposal_id: ID of the proposal
@@ -387,7 +387,8 @@ class CapExProposalWorkflowLifecycleHandler:
 
         # Update proposal state
         proposal.status = 'on_hold'
-        # Keep is_locked = True (proposal remains locked during hold)
+        # Unlock so initiator/GM can edit approval details and attach documents while on hold
+        proposal.is_locked = False
 
         # Update workflow state metadata
         proposal.workflow_state = proposal.workflow_state or {}
@@ -416,7 +417,7 @@ class CapExProposalWorkflowLifecycleHandler:
 
         Updates proposal:
         - Status: on_hold → pending_approval
-        - Keep locked (prevent editing)
+        - Lock again (is_locked = True) so proposal is not editable until next hold
 
         Args:
             proposal_id: ID of the proposal
@@ -460,7 +461,8 @@ class CapExProposalWorkflowLifecycleHandler:
 
         # Update proposal state
         proposal.status = 'pending_approval'
-        # Keep is_locked = True (proposal remains locked after release)
+        # Lock again when released so proposal is not editable until next hold
+        proposal.is_locked = True
 
         # Update workflow state metadata
         proposal.workflow_state = proposal.workflow_state or {}

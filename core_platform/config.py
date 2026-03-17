@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     SMTP_USER: str = os.getenv("SMTP_USER", "no-reply@example.com")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "password")
 
+    # Mail API (GHIAL / external sendMail endpoint) - HTTP multipart POST
+    MAIL_API_URL: str = os.getenv("MAIL_API_URL", "")
+    MAIL_API_TIMEOUT: int = int(os.getenv("MAIL_API_TIMEOUT", "30"))
+
     # Frontend
     FRONTEND_URL: str = "http://localhost:3000"
 
