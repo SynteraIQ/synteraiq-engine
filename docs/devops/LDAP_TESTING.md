@@ -177,9 +177,11 @@ curl -X POST https://3.110.126.182/api/v1/auth/login \
 
 ## User Provisioning
 
-When LDAP auth succeeds:
+**Add User (admin):** Admins can create users with either a full email or an employee/user ID. LDAP resolution is optional: when the corporate directory is configured, the engine may resolve the ID to an email; if LDAP is disabled or resolution fails, the value entered is stored as the sign-in identifier and creation still succeeds. No LDAP connection or permissions are required to add a user.
 
-1. The engine looks up the user by email (from LDAP attributes) in the application database.
+When LDAP auth succeeds at login:
+
+1. The engine looks up the user by email (from LDAP attributes) or by the original identifier (e.g. employee ID) in the application database.
 2. If the user exists, login completes.
 3. If the user does not exist, the engine returns an error and the user must be provisioned (e.g., by an admin) before they can log in.
 

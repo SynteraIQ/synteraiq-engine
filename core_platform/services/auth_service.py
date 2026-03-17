@@ -128,6 +128,13 @@ class AuthService(BaseService):
                     result = await session.execute(stmt)
                     user = result.scalar_one_or_none()
                     if not user:
+                        # User may have been created with employee ID (no LDAP resolution) — try lookup by original identifier
+                        identifier_lower = email.strip().lower()
+                        if identifier_lower != email_from_ldap:
+                            stmt = select(User).where(User.email == identifier_lower)
+                            result = await session.execute(stmt)
+                            user = result.scalar_one_or_none()
+                    if not user:
                         logger.warning(
                             f"[AUTH] LDAP verified but user not provisioned | directory_email={email_from_ldap}"
                         )
