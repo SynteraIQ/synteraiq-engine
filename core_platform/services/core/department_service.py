@@ -535,8 +535,8 @@ class DepartmentService(BaseService):
             department_list = []
             for dept in departments:
                 dept_dict = dept.__dict__.copy() if hasattr(dept, '__dict__') else {}
-                # Get member count for this department (all members, not just active)
-                member_count = await membership_repo.count_users(dept.id, active_only=False)
+                # Get member count for this department (active only, matches Manage Members list)
+                member_count = await membership_repo.count_users(dept.id, active_only=True)
                 dept_dict['member_count'] = member_count
                 department_list.append(dept_dict)
 
