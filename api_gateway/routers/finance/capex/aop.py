@@ -20,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from api_gateway.dependencies.context_resolver import ResolvedContext, resolve_context
-from api_gateway.contracts.v1.finance.capex.aop import CreateAOPProjectRequest
+from api_gateway.contracts.v1.finance.capex.aop import CreateAOPProjectRequest, UpdateAOPProjectRequest
 from core_platform.db.async_session import get_async_session
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.services.finance.capex import AOPProjectService, AOPUploadService
 from core_platform.repositories.playbook_repository import PlaybookRepository
+from core_platform.repositories.finance.capex.aop.aop_project import AOPProjectRepository
 from core_platform.utils.logging import get_logger
 from api_gateway.dependencies.department_access import resolve_department_access
 from core_platform.utils.fiscal_year import get_current_fiscal_year
@@ -418,6 +419,78 @@ async def get_project_details(
         return handler.error_response(
             message="An unexpected error occurred while fetching project details",
             code="INTERNAL_ERROR"
+        )
+
+
+@router.put("/projects/{project_id}")
+async def update_project(
+    playbook_slug: str,
+    project_id: UUID,
+    body: UpdateAOPProjectRequest,
+    ctx: ResolvedContext = Depends(resolve_context),
+    _: bool = Depends(PermissionChecker("capex.project.update")),
+    current_user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_async_session),
+) -> Dict[str, Any]:
+    """
+    Update an AOP project (partial update). Supports metadata fields and year allocations.
+
+    Year rows use hybrid strategy by default: update matching fiscal years, add new years,
+    preserve years not included in the payload.
+    """
+    handler = ServiceHandler(session, current_user)
+    try:
+        proj_repo = AOPProjectRepository(session)
+        existing = await proj_repo.find_by_id(project_id, current_user.account_id)
+        if not existing or existing.playbook_id != ctx.playbook_id:
+            return handler.error_response(
+                message="Project not found for this playbook",
+                code="PROJECT_NOT_FOUND",
+                status_code=404,
+            )
+
+        update_data = body.model_dump(exclude_none=True)
+        if not update_data:
+            return handler.error_response(
+                message="No fields provided to update",
+                code="VALIDATION_ERROR",
+                status_code=400,
+            )
+        # Normalize nested years to plain dicts for the service layer
+        if "years" in update_data and update_data["years"]:
+            update_data["years"] = [
+                y if isinstance(y, dict) else dict(y) for y in update_data["years"]
+            ]
+
+        result = await handler.execute_service(
+            service_class=AOPProjectService,
+            method_name="update_project",
+            project_id=project_id,
+            account_id=current_user.account_id,
+            update_data=update_data,
+            user_id=current_user.id,
+            update_strategy="hybrid",
+        )
+        if not result.success:
+            status = 404 if "not found" in (result.message or "").lower() else 400
+            return handler.error_response(
+                message=result.message or "Update failed",
+                code="UPDATE_FAILED",
+                status_code=status,
+            )
+        project = result.data
+        return handler.success_response(
+            data={"project_id": str(project.id)},
+            message=result.message or "Project updated successfully",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Update project error: {e}", exc_info=True)
+        return handler.error_response(
+            message=str(e) if str(e) else "Failed to update project",
+            code="UPDATE_FAILED",
+            status_code=500,
         )
 
 

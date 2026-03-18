@@ -257,6 +257,23 @@ class UpdateAOPProjectRequest(BaseRequest):
         description="Updated status"
     )
 
+    location: Optional[str] = Field(
+        None,
+        max_length=200,
+        description="Project location / site",
+    )
+
+    project_cost: Optional[Decimal] = Field(
+        None,
+        description="Reference project cost from planning (optional)",
+    )
+
+    currency: Optional[str] = Field(
+        None,
+        max_length=3,
+        description="ISO 4217 currency code",
+    )
+
     # Year updates
     years: Optional[List[AOPProjectYearRequest]] = Field(
         None,
