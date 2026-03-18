@@ -472,9 +472,15 @@ Please review and approve or reject this request."""
             return False
         
         logger.info(f"Sending decision notification to submitter {submitter_id}")
+
+        proposal_label = (
+            entity.get("name")
+            or entity.get("proposal_no")
+            or str(entity_id or "")
+        )
         
-        # Update ApprovalRequest record in database
-        if workflow_run_id and step_id:
+        # Update ApprovalRequest only for final approve/reject (not hold/release)
+        if workflow_run_id and step_id and decision in ("approved", "rejected"):
             try:
                 from core_platform.repositories.workflow import ApprovalRequestRepository
                 
@@ -506,19 +512,43 @@ Please review and approve or reject this request."""
         
         # Determine message based on decision
         if decision == "approved":
-            subject = f"✓ Approved: {entity_type} {entity_id}"
-            message = f"""Your {entity_type} has been APPROVED by {decided_by}.
+            subject = f"Approved: {proposal_label}"
+            message = f"""Your proposal "{proposal_label}" has been APPROVED.
 
+Approver reference: {decided_by}
 Comment: {comment or 'No comment provided'}
 
 You can now proceed with the next steps."""
-        else:
-            subject = f"✗ Rejected: {entity_type} {entity_id}"
-            message = f"""Your {entity_type} has been REJECTED by {decided_by}.
+        elif decision == "rejected":
+            subject = f"Rejected: {proposal_label}"
+            message = f"""Your proposal "{proposal_label}" has been REJECTED.
 
+Approver reference: {decided_by}
 Reason: {comment or 'No reason provided'}
 
 Please review and make necessary changes before resubmitting."""
+        elif decision == "hold":
+            subject = f"On hold: {proposal_label}"
+            message = f"""Your proposal "{proposal_label}" has been put ON HOLD by an approver.
+
+Approver reference: {decided_by}
+Note: {comment or 'No additional note'}
+
+The proposal will resume when the approver releases it from hold."""
+        elif decision == "release":
+            subject = f"Released from hold: {proposal_label}"
+            message = f"""Your proposal "{proposal_label}" has been RELEASED from hold and is back in the approval queue.
+
+Approver reference: {decided_by}
+Note: {comment or 'No additional note'}
+
+Approvers may continue processing your proposal."""
+        else:
+            subject = f"Update: {entity_type} {entity_id}"
+            message = f"""Your {entity_type} status was updated ({decision}).
+
+Reference: {decided_by}
+Comment: {comment or 'N/A'}"""
         
         # Send notification
         try:
@@ -533,7 +563,8 @@ Please review and make necessary changes before resubmitting."""
                     "entity_type": entity_type,
                     "entity_id": str(entity_id),
                     "decision": decision,
-                    "decided_by": decided_by
+                    "decided_by": decided_by,
+                    "proposal_title": proposal_label,
                 }
             })
             

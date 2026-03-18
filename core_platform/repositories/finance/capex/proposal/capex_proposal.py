@@ -742,7 +742,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.aop_project_id == aop_project_id,
                 CapExProposal.deleted_at.is_(None)
             )
-        ).options(selectinload(CapExProposal.department_entity))
+        ).options(selectinload(CapExProposal.department))
 
         if account_id:
             stmt = stmt.where(CapExProposal.account_id == account_id)
@@ -785,7 +785,7 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
                 CapExProposal.deleted_at.is_(None)
             )
         ).options(
-            selectinload(CapExProposal.department_entity)
+            selectinload(CapExProposal.department)
         ).limit(max_results)
 
         result = await self.session.execute(stmt)

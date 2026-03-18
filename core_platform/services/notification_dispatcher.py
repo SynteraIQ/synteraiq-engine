@@ -209,9 +209,14 @@ class NotificationDispatcher(BaseService):
 
             try:
                 if channel == NotificationChannel.EMAIL:
+                    display = (
+                        getattr(user, "display_name", None)
+                        or getattr(user, "full_name", None)
+                        or user.email
+                    )
                     result = await self._send_email(
                         to_email=user.email,
-                        user_name=user.name or user.email,
+                        user_name=display or user.email,
                         subject=subject,
                         message=message,
                         notification_type=notification_type,

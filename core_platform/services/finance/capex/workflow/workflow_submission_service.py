@@ -1350,7 +1350,8 @@ class WorkflowSubmissionService(BaseService):
             client = await get_temporal_client()
             logger.info("✅ Temporal client connected successfully")
 
-            # Prepare entity data snapshot
+            # Prepare entity data snapshot (submitter IDs required for decision emails)
+            submitter = proposal.submitted_by or proposal.created_by
             entity_data = {
                 "proposal_id": str(proposal.id),
                 "proposal_no": proposal.proposal_no,
@@ -1360,7 +1361,9 @@ class WorkflowSubmissionService(BaseService):
                 "category": proposal.category,
                 "priority": proposal.priority,
                 "department_id": str(proposal.department_id) if proposal.department_id else None,
-                "status": proposal.status
+                "status": proposal.status,
+                "created_by": str(proposal.created_by) if proposal.created_by else None,
+                "submitter_id": str(submitter) if submitter else None,
             }
             logger.info(f"📸 Entity snapshot prepared: {len(entity_data)} fields")
 

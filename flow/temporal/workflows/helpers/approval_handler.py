@@ -222,6 +222,27 @@ async def wait_for_approval_decision(
                     start_to_close_timeout=timedelta(seconds=30)
                 )
 
+                # Notify submitter (email + in-app) — non-fatal on failure
+                try:
+                    _hold_ctx = {**workflow_state.context, "step_id": step.id}
+                    await workflow.execute_activity(
+                        "send_approval_decision_notification_activity",
+                        args=[{
+                            "agent_type": step.agent_type or "",
+                            "decision": "hold",
+                            "decided_by": str(decision.actor_id),
+                            "comment": decision.comment or "",
+                            "context": _hold_ctx,
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30),
+                    )
+                except Exception as notify_e:
+                    workflow.logger.warning(
+                        f"⚠️ [APPROVAL-HANDLER] Hold notification failed (non-critical) | "
+                        f"step_id={step.id}, error={notify_e}",
+                    )
+
                 # Wait for release or final decision (approve/reject)
                 workflow.logger.info(f"⏸️  Step on hold - waiting for release or final decision")
                 await workflow.wait_condition(
@@ -300,6 +321,27 @@ async def wait_for_approval_decision(
                         f"✅ [RELEASE] record_workflow_released completed | "
                         f"result={result}"
                     )
+
+                    # Notify submitter that proposal is back in approval queue
+                    try:
+                        _rel_ctx = {**workflow_state.context, "step_id": step.id}
+                        await workflow.execute_activity(
+                            "send_approval_decision_notification_activity",
+                            args=[{
+                                "agent_type": step.agent_type or "",
+                                "decision": "release",
+                                "decided_by": str(new_decision.actor_id),
+                                "comment": new_decision.comment or "",
+                                "context": _rel_ctx,
+                            }],
+                            task_queue=ACTIVITY_TASK_QUEUE,
+                            start_to_close_timeout=timedelta(seconds=30),
+                        )
+                    except Exception as notify_e:
+                        workflow.logger.warning(
+                            f"⚠️ [APPROVAL-HANDLER] Release notification failed (non-critical) | "
+                            f"step_id={step.id}, error={notify_e}",
+                        )
 
                     # Clear the release decision so wait_condition doesn't retrigger
                     del approval_decisions[step.id]
@@ -502,14 +544,15 @@ async def wait_for_approval_decision(
 
         # Send notification to submitter
         try:
+            _final_ctx = {**workflow_state.context, "step_id": step.id}
             await workflow.execute_activity(
                 "send_approval_decision_notification_activity",
                 args=[{
-                    "agent_type": step.agent_type,
+                    "agent_type": step.agent_type or "",
                     "decision": decision.decision,
                     "decided_by": str(decision.actor_id),
                     "comment": decision.comment,
-                    "context": workflow_state.context
+                    "context": _final_ctx
                 }],
                 task_queue=ACTIVITY_TASK_QUEUE,
                 start_to_close_timeout=timedelta(seconds=30)
