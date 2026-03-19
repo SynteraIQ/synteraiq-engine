@@ -113,7 +113,10 @@ class NotificationDispatcher(BaseService):
             Dictionary with dispatch results
         """
         if not recipients:
-            logger.warning("No recipients specified for notification")
+            logger.warning(
+                "Notification dispatch skipped: no recipients (type=%s)",
+                notification_type.value,
+            )
             return {"success": False, "message": "No recipients", "results": []}
 
         results = []
@@ -130,6 +133,14 @@ class NotificationDispatcher(BaseService):
         )
         message = message_override or self._build_message(notification_type, context)
 
+        logger.info(
+            "Notification dispatch start: type=%s recipients=%d channels=%s subject=%s",
+            notification_type.value,
+            len(recipients),
+            [c.value for c in all_channels],
+            subject[:200] + ("…" if len(subject) > 200 else ""),
+        )
+
         # Process each recipient
         for recipient_id in recipients:
             recipient_result = await self._dispatch_to_recipient(
@@ -145,6 +156,38 @@ class NotificationDispatcher(BaseService):
         # Summarize results
         success_count = sum(1 for r in results if r.get("success"))
         total_count = len(results)
+
+        def _channel_summary(r: Dict[str, Any]) -> str:
+            parts = []
+            for name, cr in (r.get("channels") or {}).items():
+                if cr.get("sent") or cr.get("success"):
+                    parts.append(f"{name}=sent")
+                elif cr.get("reason"):
+                    parts.append(f"{name}=skip:{cr['reason']}")
+                elif cr.get("error"):
+                    parts.append(f"{name}=error")
+                elif cr.get("message_id"):
+                    parts.append(f"{name}=sent")
+                else:
+                    parts.append(f"{name}=no")
+            return ",".join(parts) if parts else "no_channels"
+
+        for r in results:
+            logger.info(
+                "Notification recipient outcome: user=%s type=%s success=%s %s reason=%s",
+                r.get("recipient_id"),
+                notification_type.value,
+                r.get("success"),
+                _channel_summary(r),
+                r.get("reason") or "-",
+            )
+
+        logger.info(
+            "Notification dispatch end: type=%s ok_recipients=%d/%d",
+            notification_type.value,
+            success_count,
+            total_count,
+        )
 
         return {
             "success": success_count > 0,
@@ -180,7 +223,11 @@ class NotificationDispatcher(BaseService):
 
         # Check master toggle
         if not prefs.notifications_enabled:
-            logger.debug(f"Notifications disabled for user {recipient_id}")
+            logger.info(
+                "Notification not sent: user=%s type=%s reason=notifications_master_disabled",
+                recipient_id,
+                notification_type.value,
+            )
             return {
                 "recipient_id": str(recipient_id),
                 "success": False,
@@ -191,7 +238,11 @@ class NotificationDispatcher(BaseService):
         # Get user info for email
         user = await self.user_repo.get_by_id(recipient_id)
         if not user:
-            logger.warning(f"User not found: {recipient_id}")
+            logger.warning(
+                "Notification not sent: user=%s type=%s reason=user_not_found",
+                recipient_id,
+                notification_type.value,
+            )
             return {
                 "recipient_id": str(recipient_id),
                 "success": False,
@@ -205,6 +256,12 @@ class NotificationDispatcher(BaseService):
         for channel in channels:
             if not prefs.is_channel_enabled(channel.value):
                 channel_results[channel.value] = {"sent": False, "reason": "disabled"}
+                logger.info(
+                    "Notification channel skipped: user=%s type=%s channel=%s reason=user_pref_disabled",
+                    recipient_id,
+                    notification_type.value,
+                    channel.value,
+                )
                 continue
 
             try:
@@ -213,6 +270,14 @@ class NotificationDispatcher(BaseService):
                         getattr(user, "display_name", None)
                         or getattr(user, "full_name", None)
                         or user.email
+                    )
+                    to_addr = user.email or ""
+                    domain = to_addr.split("@")[-1] if "@" in to_addr else "unknown"
+                    logger.info(
+                        "Notification sending email: user=%s type=%s to_domain=%s",
+                        recipient_id,
+                        notification_type.value,
+                        domain,
                     )
                     result = await self._send_email(
                         to_email=user.email,
@@ -223,6 +288,20 @@ class NotificationDispatcher(BaseService):
                         context=context
                     )
                     channel_results["email"] = result
+                    if result.get("sent"):
+                        logger.info(
+                            "Notification email sent: user=%s type=%s provider=%s",
+                            recipient_id,
+                            notification_type.value,
+                            result.get("provider") or "email",
+                        )
+                    else:
+                        logger.warning(
+                            "Notification email failed: user=%s type=%s message=%s",
+                            recipient_id,
+                            notification_type.value,
+                            (result.get("message") or "")[:200],
+                        )
 
                 elif channel == NotificationChannel.IN_APP:
                     result = await self._send_in_app(
@@ -233,6 +312,12 @@ class NotificationDispatcher(BaseService):
                         context=context
                     )
                     channel_results["in_app"] = result
+                    logger.info(
+                        "Notification in_app: user=%s type=%s created=%s",
+                        recipient_id,
+                        notification_type.value,
+                        result.get("sent") or result.get("success", False),
+                    )
 
                 elif channel == NotificationChannel.TEAMS:
                     result = await self._send_teams(
@@ -242,9 +327,22 @@ class NotificationDispatcher(BaseService):
                         context=context
                     )
                     channel_results["teams"] = result
+                    logger.info(
+                        "Notification teams: user=%s type=%s sent=%s",
+                        recipient_id,
+                        notification_type.value,
+                        result.get("sent") or result.get("success", False),
+                    )
 
             except Exception as e:
-                logger.error(f"Failed to send via {channel.value} to {recipient_id}: {e}")
+                logger.error(
+                    "Notification channel error: user=%s type=%s channel=%s error=%s",
+                    recipient_id,
+                    notification_type.value,
+                    channel.value,
+                    e,
+                    exc_info=True,
+                )
                 channel_results[channel.value] = {"sent": False, "error": str(e)}
 
         # Determine overall success

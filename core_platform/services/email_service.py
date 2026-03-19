@@ -330,6 +330,16 @@ class EmailService(BaseService):
         Returns:
             Dictionary with send result
         """
+        _dom = to_email.split("@")[-1] if to_email and "@" in to_email else "invalid"
+        logger.info(
+            "EmailService.send_email: domain=%s template=%s mail_api=%s azure=%s smtp=%s sendgrid=%s",
+            _dom,
+            template_type,
+            self.mail_api_enabled,
+            self.azure_email_enabled,
+            self.smtp_enabled,
+            bool(self.sg),
+        )
         # Use Mail API if configured (e.g. GHIAL sendMail endpoint)
         if self.mail_api_enabled:
             try:
@@ -394,7 +404,11 @@ class EmailService(BaseService):
                     "message_id": f"dev-{hash(to_email + subject)}"
                 }
             else:
-                logger.warning(f"Email service disabled - would send email to {to_email}")
+                logger.warning(
+                    "Email not sent (no provider): domain=%s subject=%s — enable Mail API, Azure, SMTP, or SendGrid",
+                    _dom,
+                    subject[:120] if subject else "",
+                )
                 return {
                     "success": False,
                     "message": "Email service not configured",

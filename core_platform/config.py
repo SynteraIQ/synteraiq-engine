@@ -12,6 +12,12 @@ from pydantic import Field
 from dotenv import load_dotenv
 load_dotenv()
 
+# GMR / GHIAL transactional mail (multipart form: to, cc, bcc, subject, message, attachments).
+# Override with MAIL_API_URL or MAIL_API_URL_DEFAULT; MAIL_API_DISABLE=1 to use Azure/SMTP/SendGrid.
+GMR_GHIAL_MAIL_API_SEND_URL = (
+    "https://ghialpaxloads.ghialapps.in/MailApi/mail/sendMail"
+)
+
 
 class Settings(BaseSettings):
     """Application settings"""
@@ -87,8 +93,16 @@ class Settings(BaseSettings):
     SMTP_USER: str = os.getenv("SMTP_USER", "no-reply@example.com")
     SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "password")
 
-    # Mail API (GHIAL / external sendMail endpoint) - HTTP multipart POST
-    MAIL_API_URL: str = os.getenv("MAIL_API_URL", "")
+    # Mail API — GMR GHIAL sendMail (default). Set MAIL_API_DISABLE=1 for Azure/SMTP/SendGrid only.
+    MAIL_API_URL: str = (
+        ""
+        if os.getenv("MAIL_API_DISABLE", "").lower() in ("1", "true", "yes")
+        else (
+            (os.getenv("MAIL_API_URL") or "").strip()
+            or (os.getenv("MAIL_API_URL_DEFAULT") or "").strip()
+            or GMR_GHIAL_MAIL_API_SEND_URL
+        )
+    )
     MAIL_API_TIMEOUT: int = int(os.getenv("MAIL_API_TIMEOUT", "30"))
 
     # Frontend

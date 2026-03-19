@@ -1,8 +1,11 @@
 """
-Mail API HTTP client for GHIAL Mail API.
+Mail API HTTP client for GMR GHIAL sendMail.
 
-POSTs multipart/form-data to the Mail API endpoint (e.g. sendMail).
-Used for approval notification emails and other transactional mail when MAIL_API_URL is set.
+POST multipart/form-data (matches GHIAL MailApi):
+  to (repeatable), cc, bcc, subject, message, attachments (optional).
+
+Default URL: https://ghialpaxloads.ghialapps.in/MailApi/mail/sendMail
+(override via MAIL_API_URL / MAIL_API_URL_DEFAULT; disable via MAIL_API_DISABLE=1).
 """
 
 from __future__ import annotations
@@ -55,33 +58,27 @@ async def send_mail(
         logger.error("httpx not installed - cannot use Mail API client")
         return {"success": False, "error": "httpx not available"}
 
-    # Build multipart form to match curl: multiple 'to', 'cc', 'bcc' fields
-    files: List[Tuple[str, Tuple[str, bytes, str]]] = []
-    data: List[Tuple[str, str]] = []
-
+    # Multipart form identical to curl --form / scripts/send_ghial_mail_test.py:
+    # each field as (name, (None, value)) so httpx sends multipart parts, not urlencoded.
+    parts: List[Tuple[str, Tuple[Optional[str], Any]]] = []
     for addr in to:
-        data.append(("to", addr.strip()))
+        parts.append(("to", (None, addr.strip())))
     if cc:
         for addr in cc:
-            data.append(("cc", addr.strip()))
+            parts.append(("cc", (None, addr.strip())))
     if bcc:
         for addr in bcc:
-            data.append(("bcc", addr.strip()))
-    data.append(("subject", subject))
-    data.append(("message", message))
-
-    # Multiple 'to'/'cc'/'bcc' via list of (name, value) tuples for multipart/form-data
-    form_data = data
+            parts.append(("bcc", (None, addr.strip())))
+    parts.append(("subject", (None, subject)))
+    parts.append(("message", (None, message)))
     if attachments:
         for filename, content in attachments:
-            files.append(("attachments", (filename, content, "application/octet-stream")))
+            parts.append(
+                ("attachments", (filename, content, "application/octet-stream"))
+            )
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            url,
-            data=form_data,
-            files=files if files else None,
-        )
+    async with httpx.AsyncClient(timeout=timeout, http2=False) as client:
+        response = await client.post(url, files=parts)
 
     if response.status_code in (200, 201, 202):
         logger.info(
