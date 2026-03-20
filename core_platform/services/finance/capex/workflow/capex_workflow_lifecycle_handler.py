@@ -478,6 +478,47 @@ class CapExProposalWorkflowLifecycleHandler:
             f"proposal_id={proposal_id} | new_status='{proposal.status}' | "
             f"step_id={step_id}"
         )
+
+        # Notify initiator (submitter or creator) — in-app + email per user preferences
+        recipient_id = proposal.submitted_by or proposal.created_by
+        if recipient_id:
+            try:
+                from core_platform.services.notification_dispatcher import send_notification
+                from core_platform.entities.core.notification_types import NotificationType
+
+                amount_display = (
+                    f"{float(proposal.amount):,.0f} {proposal.currency}"
+                    if proposal.amount is not None
+                    else ""
+                )
+                await send_notification(
+                    session=self.session,
+                    notification_type=NotificationType.PROPOSAL_RELEASED,
+                    recipients=[recipient_id],
+                    context={
+                        "proposal_title": proposal.name or proposal.proposal_no or "Proposal",
+                        "proposal_id": str(proposal.id),
+                        "proposal_no": proposal.proposal_no or "",
+                        "amount_display": amount_display,
+                        "status": "pending_approval",
+                    },
+                )
+                logger.info(
+                    f"📬 [ON_WORKFLOW_RELEASED] PROPOSAL_RELEASED notification dispatched | "
+                    f"proposal_id={proposal_id} | recipient={recipient_id}"
+                )
+            except Exception as e:
+                logger.warning(
+                    f"⚠️ [ON_WORKFLOW_RELEASED] Failed to send release notification | "
+                    f"proposal_id={proposal_id} | error={e}",
+                    exc_info=True,
+                )
+        else:
+            logger.warning(
+                f"⚠️ [ON_WORKFLOW_RELEASED] No submitted_by/created_by; skip notification | "
+                f"proposal_id={proposal_id}"
+            )
+
         # Note: Commit is handled by calling activity
 
     # ========================================

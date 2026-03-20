@@ -37,6 +37,20 @@ from core_platform.utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+def default_notification_channels() -> List[NotificationChannel]:
+    """
+    Channels used when ``dispatch`` is called without an explicit ``channels`` list.
+
+    Email only for now (in-app and Teams re-enable via settings when ready).
+    """
+    ch: List[NotificationChannel] = [NotificationChannel.EMAIL]
+    if getattr(settings, "NOTIFICATION_IN_APP_ENABLED", False):
+        ch.append(NotificationChannel.IN_APP)
+    if getattr(settings, "NOTIFICATION_TEAMS_ENABLED", False):
+        ch.append(NotificationChannel.TEAMS)
+    return ch
+
+
 # Email subject templates for each notification type
 NOTIFICATION_SUBJECTS = {
     NotificationType.AOP_UPLOAD_SUCCESS: "AOP Data Upload Successful",
@@ -47,6 +61,7 @@ NOTIFICATION_SUBJECTS = {
     NotificationType.PROPOSAL_ASSIGNED: "New Proposal Awaiting Your Approval",
     NotificationType.PROPOSAL_REJECTED: "Proposal Status Update – Rejected",
     NotificationType.PROPOSAL_HELD: "Proposal Status Update – Held",
+    NotificationType.PROPOSAL_RELEASED: "Proposal Released from Hold",
     NotificationType.PROPOSAL_APPROVED: "Proposal Approved",
     NotificationType.PROPOSAL_STATUS_CHANGED: "Proposal Status Updated",
     NotificationType.CROSS_UTIL_RAISED: "Cross Utilization Request Raised",
@@ -114,17 +129,12 @@ class NotificationDispatcher(BaseService):
         """
         if not recipients:
             logger.warning(
-                "Notification dispatch skipped: no recipients (type=%s)",
-                notification_type.value,
+                f"Notification dispatch skipped: no recipients (type={notification_type.value})"
             )
             return {"success": False, "message": "No recipients", "results": []}
 
         results = []
-        all_channels = channels or [
-            NotificationChannel.EMAIL,
-            NotificationChannel.IN_APP,
-            NotificationChannel.TEAMS
-        ]
+        all_channels = channels or default_notification_channels()
 
         # Get subject and build message
         subject = subject_override or NOTIFICATION_SUBJECTS.get(
@@ -133,12 +143,11 @@ class NotificationDispatcher(BaseService):
         )
         message = message_override or self._build_message(notification_type, context)
 
+        ch_list = [c.value for c in all_channels]
+        sub_preview = subject[:200] + ("…" if len(subject) > 200 else "")
         logger.info(
-            "Notification dispatch start: type=%s recipients=%d channels=%s subject=%s",
-            notification_type.value,
-            len(recipients),
-            [c.value for c in all_channels],
-            subject[:200] + ("…" if len(subject) > 200 else ""),
+            f"Notification dispatch start: type={notification_type.value} "
+            f"recipients={len(recipients)} channels={ch_list} subject={sub_preview}"
         )
 
         # Process each recipient
@@ -174,19 +183,14 @@ class NotificationDispatcher(BaseService):
 
         for r in results:
             logger.info(
-                "Notification recipient outcome: user=%s type=%s success=%s %s reason=%s",
-                r.get("recipient_id"),
-                notification_type.value,
-                r.get("success"),
-                _channel_summary(r),
-                r.get("reason") or "-",
+                f"Notification recipient outcome: user={r.get('recipient_id')} "
+                f"type={notification_type.value} success={r.get('success')} "
+                f"{_channel_summary(r)} reason={r.get('reason') or '-'}"
             )
 
         logger.info(
-            "Notification dispatch end: type=%s ok_recipients=%d/%d",
-            notification_type.value,
-            success_count,
-            total_count,
+            f"Notification dispatch end: type={notification_type.value} "
+            f"ok_recipients={success_count}/{total_count}"
         )
 
         return {
@@ -224,9 +228,8 @@ class NotificationDispatcher(BaseService):
         # Check master toggle
         if not prefs.notifications_enabled:
             logger.info(
-                "Notification not sent: user=%s type=%s reason=notifications_master_disabled",
-                recipient_id,
-                notification_type.value,
+                f"Notification not sent: user={recipient_id} type={notification_type.value} "
+                "reason=notifications_master_disabled"
             )
             return {
                 "recipient_id": str(recipient_id),
@@ -239,9 +242,8 @@ class NotificationDispatcher(BaseService):
         user = await self.user_repo.get_by_id(recipient_id)
         if not user:
             logger.warning(
-                "Notification not sent: user=%s type=%s reason=user_not_found",
-                recipient_id,
-                notification_type.value,
+                f"Notification not sent: user={recipient_id} type={notification_type.value} "
+                "reason=user_not_found"
             )
             return {
                 "recipient_id": str(recipient_id),
@@ -257,10 +259,8 @@ class NotificationDispatcher(BaseService):
             if not prefs.is_channel_enabled(channel.value):
                 channel_results[channel.value] = {"sent": False, "reason": "disabled"}
                 logger.info(
-                    "Notification channel skipped: user=%s type=%s channel=%s reason=user_pref_disabled",
-                    recipient_id,
-                    notification_type.value,
-                    channel.value,
+                    f"Notification channel skipped: user={recipient_id} type={notification_type.value} "
+                    f"channel={channel.value} reason=user_pref_disabled"
                 )
                 continue
 
@@ -274,10 +274,8 @@ class NotificationDispatcher(BaseService):
                     to_addr = user.email or ""
                     domain = to_addr.split("@")[-1] if "@" in to_addr else "unknown"
                     logger.info(
-                        "Notification sending email: user=%s type=%s to_domain=%s",
-                        recipient_id,
-                        notification_type.value,
-                        domain,
+                        f"Notification sending email: user={recipient_id} type={notification_type.value} "
+                        f"to_domain={domain}"
                     )
                     result = await self._send_email(
                         to_email=user.email,
@@ -290,17 +288,13 @@ class NotificationDispatcher(BaseService):
                     channel_results["email"] = result
                     if result.get("sent"):
                         logger.info(
-                            "Notification email sent: user=%s type=%s provider=%s",
-                            recipient_id,
-                            notification_type.value,
-                            result.get("provider") or "email",
+                            f"Notification email sent: user={recipient_id} type={notification_type.value} "
+                            f"provider={result.get('provider') or 'email'}"
                         )
                     else:
                         logger.warning(
-                            "Notification email failed: user=%s type=%s message=%s",
-                            recipient_id,
-                            notification_type.value,
-                            (result.get("message") or "")[:200],
+                            f"Notification email failed: user={recipient_id} type={notification_type.value} "
+                            f"message={(result.get('message') or '')[:200]}"
                         )
 
                 elif channel == NotificationChannel.IN_APP:
@@ -313,10 +307,8 @@ class NotificationDispatcher(BaseService):
                     )
                     channel_results["in_app"] = result
                     logger.info(
-                        "Notification in_app: user=%s type=%s created=%s",
-                        recipient_id,
-                        notification_type.value,
-                        result.get("sent") or result.get("success", False),
+                        f"Notification in_app: user={recipient_id} type={notification_type.value} "
+                        f"created={result.get('sent') or result.get('success', False)}"
                     )
 
                 elif channel == NotificationChannel.TEAMS:
@@ -328,19 +320,14 @@ class NotificationDispatcher(BaseService):
                     )
                     channel_results["teams"] = result
                     logger.info(
-                        "Notification teams: user=%s type=%s sent=%s",
-                        recipient_id,
-                        notification_type.value,
-                        result.get("sent") or result.get("success", False),
+                        f"Notification teams: user={recipient_id} type={notification_type.value} "
+                        f"sent={result.get('sent') or result.get('success', False)}"
                     )
 
             except Exception as e:
                 logger.error(
-                    "Notification channel error: user=%s type=%s channel=%s error=%s",
-                    recipient_id,
-                    notification_type.value,
-                    channel.value,
-                    e,
+                    f"Notification channel error: user={recipient_id} type={notification_type.value} "
+                    f"channel={channel.value} error={e}",
                     exc_info=True,
                 )
                 channel_results[channel.value] = {"sent": False, "error": str(e)}
@@ -470,6 +457,10 @@ class NotificationDispatcher(BaseService):
             NotificationType.PROPOSAL_ASSIGNED: f"A new proposal '{proposal_title}' for {amount} is awaiting your approval.",
             NotificationType.PROPOSAL_REJECTED: f"Your proposal '{proposal_title}' has been rejected.",
             NotificationType.PROPOSAL_HELD: f"Your proposal '{proposal_title}' has been placed on hold.",
+            NotificationType.PROPOSAL_RELEASED: (
+                f"Your proposal '{proposal_title}' has been released from hold and is back "
+                f"in pending approval for the next approver."
+            ),
             NotificationType.PROPOSAL_APPROVED: f"Congratulations! Your proposal '{proposal_title}' for {amount} has been approved.",
             NotificationType.PROPOSAL_STATUS_CHANGED: f"The status of proposal '{proposal_title}' has been updated to {status}.",
 
@@ -506,7 +497,11 @@ class NotificationDispatcher(BaseService):
         elif notification_type in {NotificationType.PROPOSAL_REJECTED, NotificationType.AOP_UPLOAD_FAILURE}:
             header_color = "#EF4444"  # Red
             icon = "❌"
-        elif notification_type in {NotificationType.PROPOSAL_ASSIGNED, NotificationType.APPROVAL_ASSIGNED}:
+        elif notification_type in {
+            NotificationType.PROPOSAL_ASSIGNED,
+            NotificationType.APPROVAL_ASSIGNED,
+            NotificationType.PROPOSAL_RELEASED,
+        }:
             header_color = "#F59E0B"  # Amber
             icon = "⚡"
         else:

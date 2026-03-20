@@ -6,12 +6,28 @@ Clean, focused activities for sending notifications via various channels.
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 import logging
-import json
 from enum import Enum
 
 from temporalio import activity
 
 logger = logging.getLogger(__name__)
+
+
+def _temporal_correlation_ids() -> Dict[str, str]:
+    """Workflow/run/activity ids for log correlation (non-fatal if outside activity context)."""
+    try:
+        info = activity.info()
+        return {
+            "temporal_workflow_id": info.workflow_id,
+            "temporal_run_id": info.run_id,
+            "temporal_activity_id": str(info.activity_id),
+        }
+    except Exception:
+        return {
+            "temporal_workflow_id": "n/a",
+            "temporal_run_id": "n/a",
+            "temporal_activity_id": "n/a",
+        }
 
 
 class NotificationChannel(str, Enum):
@@ -496,9 +512,11 @@ Step: {step_id}
 Please review and respond to this approval request.
 """
     
-    # Get user's preferred notification channels
-    # TODO: Look up user preferences from database
-    channels = ["email", "in_app"]  # Default channels
+    # Default channels (in-app gated by NOTIFICATION_IN_APP_ENABLED)
+    from core_platform.config import settings
+    channels = ["email"]
+    if settings.NOTIFICATION_IN_APP_ENABLED:
+        channels.append("in_app")
     
     results = []
     for channel in channels:
@@ -594,9 +612,11 @@ Status: {status}
 Time: {datetime.utcnow().isoformat()}
 """
     
-    # Send notification
+    # Send notification (email when in-app disabled)
+    from core_platform.config import settings
+    _ch = "in_app" if settings.NOTIFICATION_IN_APP_ENABLED else "email"
     return await send_notification_activity(
-        channel="in_app",  # Default to in-app for status updates
+        channel=_ch,
         recipient=user_id,
         subject=status_config["subject"],
         message=message,
@@ -611,84 +631,36 @@ Time: {datetime.utcnow().isoformat()}
 
 
 @activity.defn
-async def send_approval_decision_notification_activity(data: Dict[str, Any]) -> None:
+async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> Dict[str, Any]:
     """
-    Let approval agent send decision notification to submitter.
+    Notify submitter when an approval step times out.
 
-    This activity delegates to the approval agent's notification method.
+    Detailed logging lives in ``dispatch_approval_timeout_submitter_notification``.
     """
-    from flow.agents.registry import agent_registry
+    from uuid import UUID
 
-    agent_type = data["agent_type"]
-    decision = data["decision"]
-    decided_by = data["decided_by"]
-    comment = data.get("comment", "")
-    context = data["context"]
+    from core_platform.db.async_session import get_async_session_context
+    from core_platform.services.workflow.approval_outcome_notification import (
+        dispatch_approval_timeout_submitter_notification,
+    )
 
-    # ✅ Default to approval_agent if agent_type is empty
-    if not agent_type or agent_type.strip() == "":
-        agent_type = "approval_agent"
-        logger.info(f"send_approval_decision_notification_activity: agent_type was empty, defaulting to 'approval_agent'")
-
-    logger.info(f"send_approval_decision_notification_activity called")
-    logger.info(f"  agent_type: {agent_type}")
-    logger.info(f"  decision: {decision}")
-    logger.info(f"  decided_by: {decided_by}")
-    logger.info(f"  context keys: {list(context.keys())}")
-    logger.info(f"  entity: {context.get('entity')}")
+    workflow_run_id = UUID(str(data["workflow_run_id"]))
+    step_id = str(data.get("step_id") or "")
 
     try:
-        agent = agent_registry.get_agent(agent_type)
-        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
-        
-        if hasattr(agent, "send_decision_notification"):
-            logger.info(f"Calling agent.send_decision_notification()")
-            result = await agent.send_decision_notification(  # type: ignore[attr-defined]
-                decision=decision,
-                decided_by=decided_by,
-                comment=comment,
-                context=context
+        async with get_async_session_context() as session:
+            return await dispatch_approval_timeout_submitter_notification(
+                session,
+                workflow_run_id=workflow_run_id,
+                step_id=step_id,
+                log_extra=_temporal_correlation_ids(),
             )
-            logger.info(f"Agent {agent_type} sent decision notification: {result}")
-        else:
-            logger.warning(f"Agent {agent_type} does not have send_decision_notification method")
     except Exception as e:
-        logger.error(f"Failed to send decision notification: {e}", exc_info=True)
-
-
-@activity.defn
-async def send_approval_timeout_notification_activity(data: Dict[str, Any]) -> None:
-    """
-    Let approval agent send timeout notification to submitter.
-
-    This activity delegates to the approval agent's notification method.
-    """
-    from flow.agents.registry import agent_registry
-
-    agent_type = data["agent_type"]
-    context = data["context"]
-
-    # ✅ Default to approval_agent if agent_type is empty
-    if not agent_type or agent_type.strip() == "":
-        agent_type = "approval_agent"
-        logger.info(f"send_approval_timeout_notification_activity: agent_type was empty, defaulting to 'approval_agent'")
-
-    logger.info(f"send_approval_timeout_notification_activity called")
-    logger.info(f"  agent_type: {agent_type}")
-    logger.info(f"  context keys: {list(context.keys())}")
-    logger.info(f"  entity: {context.get('entity')}")
-
-    try:
-        agent = agent_registry.get_agent(agent_type)
-        logger.info(f"Agent {agent_type} resolved: {agent.__class__.__name__}")
-        
-        if hasattr(agent, "send_timeout_notification"):
-            logger.info(f"Calling agent.send_timeout_notification()")
-            result = await agent.send_timeout_notification(  # type: ignore[attr-defined]
-                context=context
-            )
-            logger.info(f"Agent {agent_type} sent timeout notification: {result}")
-        else:
-            logger.warning(f"Agent {agent_type} does not have send_timeout_notification method")
-    except Exception as e:
-        logger.error(f"Failed to send timeout notification: {e}", exc_info=True)
+        logger.error(
+            "send_approval_timeout_notification_activity failed workflow_run_id=%s step_id=%s: %s",
+            workflow_run_id,
+            step_id,
+            e,
+            exc_info=True,
+        )
+        return {"success": False, "error": str(e)}

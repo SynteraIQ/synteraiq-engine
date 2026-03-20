@@ -284,7 +284,7 @@ class NotificationAgent(BaseAgent):
             async with get_async_session_context() as session:
                 email_service = EmailService(session)
 
-                # EmailService automatically routes to Outlook or SendGrid based on config
+                # EmailService sends via Mail API only
                 try:
                     result = await email_service.send_email(
                         to_email=recipient_email,
@@ -296,7 +296,7 @@ class NotificationAgent(BaseAgent):
                         from_user_id=from_user_id  # Send on behalf of user if provided
                     )
                     
-                    provider = "outlook" if email_service.azure_email_enabled else "sendgrid"
+                    provider = result.get("provider") or "mail_api"
                     send_mode_result = result.get("send_mode", send_mode)
                     
                     logger.info(

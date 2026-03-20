@@ -81,9 +81,9 @@ async def send_mail(
         response = await client.post(url, files=parts)
 
     if response.status_code in (200, 201, 202):
+        _to_preview = to[:3] if len(to) > 3 else to
         logger.info(
-            "Mail API sent successfully to %s",
-            to[:3] if len(to) > 3 else to,
+            f"Mail API sent successfully to {_to_preview}",
             extra={"recipient_count": len(to), "subject": subject},
         )
         message_id = response.headers.get("X-Message-Id") or response.headers.get("Message-Id")
@@ -95,9 +95,7 @@ async def send_mail(
     else:
         error_text = response.text[:500] if response.text else "No response body"
         logger.warning(
-            "Mail API returned %s: %s",
-            response.status_code,
-            error_text,
+            f"Mail API returned {response.status_code}: {error_text}",
             extra={"url": url, "to_count": len(to)},
         )
         return {

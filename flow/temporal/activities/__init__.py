@@ -23,13 +23,13 @@ from flow.temporal.activities.notifications import (
     send_bulk_notifications_activity,
     send_approval_request_activity,
     send_workflow_status_activity,
-    send_approval_decision_notification_activity,
-    send_approval_timeout_notification_activity
+    send_approval_timeout_notification_activity,
 )
 
 # Approval persistence activities
 from flow.temporal.activities.approval_persistence import (
-    update_approval_request_activity
+    create_approval_request_activity,
+    update_approval_request_activity,
 )
 
 # Workflow tracking activities (event tracking and step status)
@@ -75,10 +75,10 @@ __all__ = [
     "send_bulk_notifications_activity",
     "send_approval_request_activity",
     "send_workflow_status_activity",
-    "send_approval_decision_notification_activity",
     "send_approval_timeout_notification_activity",
 
     # Approval Persistence
+    "create_approval_request_activity",
     "update_approval_request_activity",
 
     # Workflow Tracking

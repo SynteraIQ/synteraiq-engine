@@ -81,8 +81,8 @@ class NotificationService(BaseService):
             expires_at=expires_at
         )
 
-        # Use repository to create notification
-        notification = await self._notification_repo.create(notification)
+        # Use repository to persist pre-built entity (BaseRepository.create takes **kwargs only)
+        notification = await self._notification_repo.create_entity(notification)
 
         logger.info(f"Created notification {notification.id} for user {user_id}")
 

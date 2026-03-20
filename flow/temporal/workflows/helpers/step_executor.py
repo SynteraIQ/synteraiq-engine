@@ -11,7 +11,7 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
-from flow.core.models import Step
+from flow.core.models import Step, StepType
 from flow.temporal.models import WorkflowInput, StepExecutionInput, StepExecutionResult
 from flow.temporal.config import ACTIVITY_TASK_QUEUE
 
@@ -179,6 +179,18 @@ async def execute_regular_step(
         task_queue=ACTIVITY_TASK_QUEUE,
         start_to_close_timeout=timedelta(seconds=30)
     )
+
+    # record_step_started resolves business_role / role / dynamic / user assignment → assigned_to
+    # and persists to step_run.context, but ApprovalAgent only reads step.inputs["approvers"].
+    _resolved = step_started_result.get("assigned_to") or []
+    if step.type == StepType.APPROVAL and _resolved:
+        _inputs = dict(step.inputs or {})
+        if not _inputs.get("approvers"):
+            _inputs["approvers"] = list(_resolved)
+            step.inputs = _inputs
+            workflow.logger.info(
+                f"execute_regular_step - Injected {len(_resolved)} approver(s) from record_step_started"
+            )
 
     # Execute activity
     workflow.logger.info(f"execute_regular_step - Calling execute_step_activity for step {step.id}")

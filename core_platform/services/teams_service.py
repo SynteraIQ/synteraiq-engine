@@ -227,6 +227,7 @@ class TeamsService(BaseService):
         warning_types = {
             NotificationType.PROPOSAL_ASSIGNED,
             NotificationType.APPROVAL_ASSIGNED,
+            NotificationType.PROPOSAL_RELEASED,
             NotificationType.CROSS_UTIL_RAISED,
             NotificationType.CROSS_UTIL_ALLOCATED,
             NotificationType.QUESTION_POSTED,

@@ -58,9 +58,18 @@ class SendNotificationTool(BaseTool[SendNotificationInput, SendNotificationOutpu
         
         try:
             async with AsyncSessionLocal() as session:
+                from core_platform.config import settings
+
                 notification_service = NotificationService(session)
-                send_in_app = inputs.notification_type in ("in_app", "email_and_in_app")
-                send_email = inputs.notification_type in ("email", "email_and_in_app")
+                _in_app_flag = getattr(settings, "NOTIFICATION_IN_APP_ENABLED", False)
+                send_in_app = _in_app_flag and inputs.notification_type in (
+                    "in_app",
+                    "email_and_in_app",
+                )
+                # Email for explicit email / combined; also when only in_app requested but in-app is off
+                send_email = inputs.notification_type in ("email", "email_and_in_app") or (
+                    not _in_app_flag and inputs.notification_type == "in_app"
+                )
 
                 for user_id_str in inputs.user_ids:
                     try:

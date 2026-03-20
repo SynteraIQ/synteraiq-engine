@@ -20,6 +20,7 @@ class NotificationType(str, Enum):
     PROPOSAL_ASSIGNED = "proposal_assigned"         # New Proposal Awaiting Your Approval
     PROPOSAL_REJECTED = "proposal_rejected"         # Proposal Status Update – Rejected
     PROPOSAL_HELD = "proposal_held"                 # Proposal Status Update – Held
+    PROPOSAL_RELEASED = "proposal_released"         # Proposal released from hold → pending approval
     PROPOSAL_APPROVED = "proposal_approved"         # Proposal Approved
     PROPOSAL_STATUS_CHANGED = "proposal_status_changed"  # Proposal Status Updated
 
@@ -83,6 +84,7 @@ NOTIFICATION_TYPE_CATEGORY = {
     NotificationType.PROPOSAL_ASSIGNED: NotificationCategory.PROPOSAL,
     NotificationType.PROPOSAL_REJECTED: NotificationCategory.PROPOSAL,
     NotificationType.PROPOSAL_HELD: NotificationCategory.PROPOSAL,
+    NotificationType.PROPOSAL_RELEASED: NotificationCategory.PROPOSAL,
     NotificationType.PROPOSAL_APPROVED: NotificationCategory.PROPOSAL,
     NotificationType.PROPOSAL_STATUS_CHANGED: NotificationCategory.PROPOSAL,
     NotificationType.CROSS_UTIL_RAISED: NotificationCategory.PROPOSAL,
@@ -111,6 +113,7 @@ NOTIFICATION_TYPE_PRIORITY = {
     NotificationType.PROPOSAL_ASSIGNED: NotificationPriority.HIGH,
     NotificationType.PROPOSAL_REJECTED: NotificationPriority.HIGH,
     NotificationType.PROPOSAL_HELD: NotificationPriority.NORMAL,
+    NotificationType.PROPOSAL_RELEASED: NotificationPriority.NORMAL,
     NotificationType.PROPOSAL_APPROVED: NotificationPriority.HIGH,
     NotificationType.PROPOSAL_STATUS_CHANGED: NotificationPriority.NORMAL,
     NotificationType.CROSS_UTIL_RAISED: NotificationPriority.HIGH,

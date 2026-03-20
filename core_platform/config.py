@@ -189,6 +189,15 @@ class Settings(BaseSettings):
 
     FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
+    # Notifications: in-app bell/DB notifications (disable until client polling/UI is ready)
+    NOTIFICATION_IN_APP_ENABLED: bool = (
+        os.getenv("NOTIFICATION_IN_APP_ENABLED", "false").lower() == "true"
+    )
+    # Teams webhook cards from NotificationDispatcher (off by default; email-only operation)
+    NOTIFICATION_TEAMS_ENABLED: bool = (
+        os.getenv("NOTIFICATION_TEAMS_ENABLED", "false").lower() == "true"
+    )
+
     # AWS (optional)
     AWS_ACCESS_KEY_ID: Optional[str] = None
     AWS_SECRET_ACCESS_KEY: Optional[str] = None

@@ -132,17 +132,22 @@ class DefinitionExecutorWorkflow:
         # Workflow name for logging - use entity type and run ID
         self.workflow_name = f"{input.entity_type} Workflow Run {self.workflow_run_id}"
         self.state.status = WorkflowStatus.RUNNING
+        # Merge additional context without letting a stray empty `entity` wipe the snapshot
+        merged_extra = dict(input.context or {})
+        incoming_entity = merged_extra.pop("entity", None)
+        entity_snapshot = {**(incoming_entity or {}), **(input.entity_data or {})}
         self.state.context = {
-            "entity": input.entity_data,
+            "entity": entity_snapshot,
             "entity_type": input.entity_type,
             "entity_id": str(input.entity_id),
             "workspace_id": str(input.workspace_id),
             "account_id": str(input.account_id),
             "workflow_run_id": str(self.workflow_run_id),  # Added for agent access
+            "started_by": str(input.started_by),
             "variables": {},
             "outputs": {},
-            # Merge input.context (contains cross_util_request_id, cross_util_type, etc.)
-            **input.context
+            # cross_util_request_id, cross_util_type, run_number, etc.
+            **merged_extra,
         }
 
         start_time = workflow.now()
@@ -882,6 +887,59 @@ class DefinitionExecutorWorkflow:
                         f"step_id={step.id}"
                     )
 
+                # Persist approval_requests before step becomes ``waiting`` (approver email reads this row).
+                # Skip when wait_for_approval_decision auto-approves same HOD (cross-util) without a wait.
+                _md = getattr(step, "metadata", None) or {}
+                _rh = _md.get("requesting_hod_user_id")
+                _dh = _md.get("donor_hod_user_id")
+                _skip_approval_row = bool(_rh and _dh and str(_rh) == str(_dh))
+
+                if result.status != "completed":
+                    workflow.logger.error(
+                        f"❌ Approval step agent execution failed | step_id={step.id} | error={result.error}"
+                    )
+                    raise RuntimeError(
+                        result.error or f"Approval step {step.id} failed during agent execution"
+                    )
+
+                if not _skip_approval_row:
+                    _approvers = (result.outputs or {}).get("approvers") or []
+                    if not _approvers:
+                        raise RuntimeError(
+                            f"Approval step {step.id}: no approvers in agent outputs; cannot create approval_requests row"
+                        )
+                    _sinputs = step.inputs or {}
+                    _create_result = await workflow.execute_activity(
+                        "create_approval_request_activity",
+                        args=[{
+                            "workflow_run_id": str(self.workflow_run_id),
+                            "step_id": step.id,
+                            "assigned_to": list(_approvers),
+                            "account_id": str(workflow_input.account_id),
+                            "workspace_id": (
+                                str(workflow_input.workspace_id)
+                                if workflow_input.workspace_id
+                                else None
+                            ),
+                            "title": f"Approval Required: {workflow_input.entity_type}",
+                            "description": _sinputs.get("message") or "",
+                            "timeout_hours": _sinputs.get("timeout_hours", 72),
+                            "priority": _sinputs.get("priority", "normal"),
+                            "entity_type": workflow_input.entity_type,
+                            "entity_id": str(workflow_input.entity_id),
+                            "submitter_id": str(workflow_input.started_by),
+                        }],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=60),
+                    )
+                    if not _create_result.get("success"):
+                        raise RuntimeError(
+                            _create_result.get("error") or "create_approval_request_activity failed"
+                        )
+                    _merged_outputs = dict(result.outputs or {})
+                    _merged_outputs["approval_request_id"] = _create_result.get("approval_request_id")
+                    result = result.model_copy(update={"outputs": _merged_outputs})
+
                 workflow.logger.info(f"🔍 [APPROVAL-FLOW] Step {step.id} is approval type - waiting for decision")
 
                 # Approval steps need to wait for signals
@@ -1175,7 +1233,7 @@ class DefinitionExecutorWorkflow:
         started_at: Optional[datetime] = None,
         completed_at: Optional[datetime] = None,
         result: Optional[Dict[str, Any]] = None,
-        error_message: Optional[str] = None
+        error_message: Optional[str] = None,
     ) -> None:
         """Update step status (wrapper)"""
         await update_step_status(
@@ -1185,7 +1243,7 @@ class DefinitionExecutorWorkflow:
             started_at,
             completed_at,
             result,
-            error_message
+            error_message,
         )
 
     async def _update_state(self) -> None:

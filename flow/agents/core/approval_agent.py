@@ -6,39 +6,12 @@ all notifications (before and after approval decision).
 """
 from typing import Dict, Any, List, Optional
 from uuid import UUID
-from datetime import datetime, timedelta
 from flow.agents.base_agent import BaseAgent
 from flow.temporal.models import AgentExecutionInput, AgentExecutionResult
-from flow.tools.registry import tool_registry
 from core_platform.db.async_session import AsyncSessionLocal
 import logging
 
 logger = logging.getLogger(__name__)
-
-
-def _get_action_url(entity_type: str, workflow_run_id: str, step_id: str) -> str:
-    """
-    Generate entity-specific action URL for approval notifications.
-
-    Uses entity configuration registry for URL generation (no hardcoded mappings).
-
-    Args:
-        entity_type: Type of entity (e.g., 'capex_proposal', 'purchase_order')
-        workflow_run_id: Workflow run ID
-        step_id: Step ID
-
-    Returns:
-        Action URL for the entity workflow
-    """
-    from core_platform.services.workflow.entity_config_registry import get_entity_config_registry
-
-    try:
-        registry = get_entity_config_registry()
-        config = registry.get_config(entity_type)
-        return config.get_workflow_url(workflow_run_id, step_id)
-    except ValueError:
-        # Entity type not registered - return generic fallback
-        return f"/workflow/?workflow_run_id={workflow_run_id}&step_id={step_id}"
 
 
 class ApprovalAgent(BaseAgent):
@@ -188,109 +161,40 @@ class ApprovalAgent(BaseAgent):
                     error=error_msg
                 )
             
-            # 2. Prepare notification message and context data
+            # 2. Prepare notification message (DB + timeouts handled by create_approval_request_activity)
             entity_type = input.context.get("entity_type", "item")
             entity_id = input.context.get("entity_id")
             custom_message = input.inputs.get("message", "")
             workflow_run_id = input.context.get("workflow_run_id", "unknown")
-            account_id = str(input.context.get("account_id", ""))
-            timeout_hours = input.inputs.get("timeout_hours", 72)
-            priority = input.inputs.get("priority", "normal")
-            
-            # Get submitter_id from context
-            submitter_id = input.context.get("started_by") or input.context.get("submitter_id")
-            
+
             message = f"""Approval Required: {entity_type} {entity_id}
 
 {custom_message}
 
 Please review and approve or reject this request."""
-            
-            # 3. Create ApprovalRequest record in database
-            approval_request_id = None
-            try:
-                from core_platform.repositories.workflow import ApprovalRequestRepository
-                from datetime import timedelta
-                
-                async with AsyncSessionLocal() as session:  # type: ignore
-                    approval_repo = ApprovalRequestRepository(session)
-                    
-                    # Calculate timeout
-                    timeout_at = datetime.utcnow() + timedelta(hours=timeout_hours) if timeout_hours else None
-                    
-                    # Determine sequence number (get max sequence + 1 for this workflow)
-                    existing_approvals = await approval_repo.get_approval_chain(UUID(workflow_run_id))
-                    sequence_number = len(existing_approvals) + 1
-                    
-                    # Create approval request
-                    approval_request = await approval_repo.create_approval_request(
-                        workflow_run_id=UUID(workflow_run_id),
-                        step_id=input.step_id,
-                        title=f"Approval Required: {entity_type}",
-                        assigned_to=approvers,
-                        account_id=account_id,
-                        workspace_id=workspace_id_str or account_id,
-                        sequence_number=sequence_number,
-                        description=custom_message,
-                        priority=priority,
-                        timeout_at=timeout_at,
-                        entity_type=entity_type,
-                        entity_id=UUID(entity_id) if entity_id else None,
-                        submitter_id=UUID(submitter_id) if submitter_id else None,
-                        metadata={
-                            "step_id": input.step_id,
-                            "agent_id": self.agent_id
-                        }
-                    )
-                    
-                    await session.commit()
-                    approval_request_id = str(approval_request.id)
-                    logger.info(f"Created ApprovalRequest record: {approval_request_id}")
-                    
-            except Exception as e:
-                logger.error(f"Failed to create ApprovalRequest record: {e}", exc_info=True)
-                # Continue anyway - notification will still work
-            
-            # 4. Send notification to approvers using send_notification tool
-            notification_tool = tool_registry.get_tool("send_notification")
-            notification_result = await notification_tool.run({
-                "user_ids": approvers,
-                "subject": f"Approval Required: {entity_type}",
-                "message": message,
-                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
-                "priority": "high",
-                "metadata": {
-                    "entity_type": entity_type,
-                    "entity_id": str(entity_id),
-                    "workflow_run_id": str(workflow_run_id),
-                    "step_id": input.step_id,
-                    "approval_required": True,
-                    "action_url": _get_action_url(entity_type, str(workflow_run_id), input.step_id)
-                }
-            })
-            
-            logger.info(f"Sent notifications to {len(approvers)} approvers: {notification_result}")
-            
-            # 5. Return immediately - workflow will wait for signal
+            # DB row: ``create_approval_request_activity`` runs in the workflow after this
+            # (before step status ``waiting``) so approver email can read ``approval_requests``.
+            logger.info(
+                f"ApprovalAgent: resolved approvers; persistence via create_approval_request_activity "
+                f"for workflow_run_id={workflow_run_id} step_id={input.step_id} approvers_count={len(approvers)}"
+            )
             outputs = {
-                "notification_sent": notification_result.get("sent", True),
+                "notification_sent": False,
                 "approvers": approvers,
                 "awaiting_decision": True,
-                "notification_ids": notification_result.get("notification_ids", [])
+                "notification_ids": [],
+                "approver_notify_deferred": True,
+                "approval_message": message,
             }
-            
-            # Add approval_request_id if created
-            if approval_request_id:
-                outputs["approval_request_id"] = approval_request_id
-            
+
             return AgentExecutionResult(
                 success=True,
                 outputs=outputs,
                 error=None,
                 metadata={
                     "approvers_count": len(approvers),
-                    "notification_ids": notification_result.get("notification_ids", []),
-                    "approval_request_id": approval_request_id
+                    "notification_ids": [],
+                    "approver_notify_deferred": True,
                 }
             )
             
@@ -453,172 +357,26 @@ Please review and approve or reject this request."""
         context: Dict[str, Any]
     ) -> bool:
         """
-        Send notification to submitter after approval decision.
-        Called by workflow after receiving signal.
-        Also updates the ApprovalRequest record in database.
+        Deprecated: approval outcome notifications are sent from the engine when step status
+        and ``result`` (e.g. ``decided_by``) are persisted, or via lifecycle (PROPOSAL_RELEASED).
+
+        Kept for API compatibility if anything still calls this method directly.
         """
-        
-        entity_type = context.get("entity_type", "item")
-        entity_id = context.get("entity_id")
-        entity = context.get("entity", {})
-        workflow_run_id = context.get("workflow_run_id")
-        step_id = context.get("step_id")
-        
-        # Try both created_by and submitter_id
-        submitter_id = entity.get("created_by") or entity.get("submitter_id")
-        
-        if not submitter_id:
-            logger.warning(f"No submitter ID found in context. Entity: {entity}")
-            return False
-        
-        logger.info(f"Sending decision notification to submitter {submitter_id}")
-
-        proposal_label = (
-            entity.get("name")
-            or entity.get("proposal_no")
-            or str(entity_id or "")
+        logger.warning(
+            "ApprovalAgent.send_decision_notification is deprecated; "
+            "notifications use engine step_run_notifications | "
+            f"decision={decision}"
         )
-        
-        # Update ApprovalRequest only for final approve/reject (not hold/release)
-        if workflow_run_id and step_id and decision in ("approved", "rejected"):
-            try:
-                from core_platform.repositories.workflow import ApprovalRequestRepository
-                
-                async with AsyncSessionLocal() as session:  # type: ignore
-                    approval_repo = ApprovalRequestRepository(session)
-                    
-                    # Get approval request
-                    approval_request = await approval_repo.get_by_workflow_run_and_step(
-                        workflow_run_id=UUID(workflow_run_id),
-                        step_id=step_id
-                    )
-                    
-                    if approval_request:
-                        # Update decision
-                        await approval_repo.update_decision(
-                            approval_request_id=approval_request.id,
-                            decision=decision,
-                            decided_by=UUID(decided_by),
-                            comment=comment
-                        )
-                        await session.commit()
-                        logger.info(f"Updated ApprovalRequest {approval_request.id} with decision: {decision}")
-                    else:
-                        logger.warning(f"ApprovalRequest not found for workflow_run_id={workflow_run_id}, step_id={step_id}")
-                        
-            except Exception as e:
-                logger.error(f"Failed to update ApprovalRequest: {e}", exc_info=True)
-                # Continue anyway - notification will still be sent
-        
-        # Determine message based on decision
-        if decision == "approved":
-            subject = f"Approved: {proposal_label}"
-            message = f"""Your proposal "{proposal_label}" has been APPROVED.
+        return False
 
-Approver reference: {decided_by}
-Comment: {comment or 'No comment provided'}
-
-You can now proceed with the next steps."""
-        elif decision == "rejected":
-            subject = f"Rejected: {proposal_label}"
-            message = f"""Your proposal "{proposal_label}" has been REJECTED.
-
-Approver reference: {decided_by}
-Reason: {comment or 'No reason provided'}
-
-Please review and make necessary changes before resubmitting."""
-        elif decision == "hold":
-            subject = f"On hold: {proposal_label}"
-            message = f"""Your proposal "{proposal_label}" has been put ON HOLD by an approver.
-
-Approver reference: {decided_by}
-Note: {comment or 'No additional note'}
-
-The proposal will resume when the approver releases it from hold."""
-        elif decision == "release":
-            subject = f"Released from hold: {proposal_label}"
-            message = f"""Your proposal "{proposal_label}" has been RELEASED from hold and is back in the approval queue.
-
-Approver reference: {decided_by}
-Note: {comment or 'No additional note'}
-
-Approvers may continue processing your proposal."""
-        else:
-            subject = f"Update: {entity_type} {entity_id}"
-            message = f"""Your {entity_type} status was updated ({decision}).
-
-Reference: {decided_by}
-Comment: {comment or 'N/A'}"""
-        
-        # Send notification
-        try:
-            notification_tool = tool_registry.get_tool("send_notification")
-            result = await notification_tool.run({
-                "user_ids": [str(submitter_id)],
-                "subject": subject,
-                "message": message,
-                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
-                "priority": "high",
-                "metadata": {
-                    "entity_type": entity_type,
-                    "entity_id": str(entity_id),
-                    "decision": decision,
-                    "decided_by": decided_by,
-                    "proposal_title": proposal_label,
-                }
-            })
-            
-            logger.info(f"Sent decision notification to submitter {submitter_id}: {result}")
-            return result.get("sent", True)
-            
-        except Exception as e:
-            logger.error(f"Failed to send decision notification: {e}")
-            return False
-    
     async def send_timeout_notification(self, context: Dict[str, Any]) -> bool:
         """
-        Send notification to submitter when approval times out.
-        Called by workflow on timeout.
+        Deprecated: approval timeout email is sent by Temporal activity
+        ``send_approval_timeout_notification_activity`` (DB-backed).
         """
-        
-        entity_type = context.get("entity_type", "item")
-        entity_id = context.get("entity_id")
-        entity = context.get("entity", {})
-        
-        # Try both created_by and submitter_id
-        submitter_id = entity.get("created_by") or entity.get("submitter_id")
-        
-        if not submitter_id:
-            logger.warning(f"No submitter ID found in context. Entity: {entity}")
-            return False
-        
-        logger.info(f"Sending timeout notification to submitter {submitter_id}")
-        
-        message = f"""Your {entity_type} approval request has TIMED OUT.
-
-No decision was made within the allowed timeframe.
-
-Please contact the approvers or resubmit your request."""
-        
-        try:
-            notification_tool = tool_registry.get_tool("send_notification")
-            result = await notification_tool.run({
-                "user_ids": [str(submitter_id)],
-                "subject": f"⏱ Timeout: {entity_type} {entity_id}",
-                "message": message,
-                "notification_type": "email_and_in_app",  # In-app + email (when Mail API configured)
-                "priority": "high",
-                "metadata": {
-                    "entity_type": entity_type,
-                    "entity_id": str(entity_id),
-                    "timeout": True
-                }
-            })
-            
-            logger.info(f"Sent timeout notification to submitter {submitter_id}: {result}")
-            return result.get("sent", True)
-            
-        except Exception as e:
-            logger.error(f"Failed to send timeout notification: {e}")
-            return False
+        logger.warning(
+            "ApprovalAgent.send_timeout_notification is deprecated; "
+            "notifications use send_approval_timeout_notification_activity"
+        )
+        return False
 

@@ -548,6 +548,13 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                         # Continue with empty assigned_to - don't fail the workflow
                         assigned_to = []
 
+                elif isinstance(step_config.assignment, UserAssignment):
+                    users = step_config.assignment.users or []
+                    assigned_to = [str(u) for u in users]
+                    logger.info(
+                        f"  ✅ User assignment: {len(assigned_to)} explicit user(s) for step {step_id}"
+                    )
+
             # Merge context metadata without losing existing config/resolution info
             existing_context = existing_step_run.context or {}
             if not isinstance(existing_context, dict):
@@ -625,7 +632,9 @@ async def record_step_started(params: Dict[str, Any]) -> Dict[str, Any]:
                 "step_id": step_id,
                 "status": new_status,
                 "started_at": started_at.isoformat(),
-                "due_at": due_at.isoformat() if due_at else None
+                "due_at": due_at.isoformat() if due_at else None,
+                # So ApprovalAgent / create_approval_request see runtime-resolved users
+                "assigned_to": assigned_to,
             }
 
         except Exception as e:

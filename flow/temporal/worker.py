@@ -43,11 +43,11 @@ from flow.temporal.activities.workflow_persistence import (
 )
 from flow.temporal.activities.notifications import (
     send_notification_activity,
-    send_approval_decision_notification_activity,
-    send_approval_timeout_notification_activity
+    send_approval_timeout_notification_activity,
 )
 from flow.temporal.activities.approval_persistence import (
-    update_approval_request_activity
+    create_approval_request_activity,
+    update_approval_request_activity,
 )
 from flow.temporal.activities.workflow_tracking import (
     track_workflow_event_activity,
@@ -164,9 +164,9 @@ class WorkflowWorker:
                 # Notifications
                 send_notification_activity,
                 send_approval_notification_activity,
-                send_approval_decision_notification_activity,
                 send_approval_timeout_notification_activity,
                 # Approval persistence
+                create_approval_request_activity,
                 update_approval_request_activity,
                 # Cleanup
                 cleanup_workflow_resources_activity,

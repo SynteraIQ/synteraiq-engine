@@ -66,10 +66,13 @@ async def update_step_status(
     started_at: Optional[datetime] = None,
     completed_at: Optional[datetime] = None,
     result: Optional[Dict[str, Any]] = None,
-    error_message: Optional[str] = None
+    error_message: Optional[str] = None,
 ) -> None:
     """
     Update step status through Temporal activity.
+
+    Post-commit notifications are inferred in the engine from ``status`` and ``result``
+    (e.g. ``decided_by`` for submitter emails; ``waiting`` triggers approver pending flow).
 
     Args:
         workflow_run_id: ID of the workflow run

@@ -9,10 +9,26 @@ from temporalio import activity
 from typing import Dict, Any
 from datetime import datetime
 from uuid import UUID
-import logging
 import asyncio
 
-logger = logging.getLogger(__name__)
+from core_platform.utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+# StepRun statuses that may trigger engine notifications after commit
+_STEP_NOTIFY_STATUSES = frozenset({"waiting", "on_hold", "approved", "rejected"})
+
+
+def _activity_correlation_ids() -> Dict[str, str]:
+    try:
+        info = activity.info()
+        return {
+            "temporal_workflow_id": info.workflow_id,
+            "temporal_run_id": info.run_id,
+            "temporal_activity_id": str(info.activity_id),
+        }
+    except Exception:
+        return {}
 
 
 @activity.defn
@@ -62,7 +78,10 @@ async def track_workflow_event_activity(data: Dict[str, Any]) -> None:
             workflow_run = result.scalar_one_or_none()
             
             if not workflow_run:
-                logger.error(f"WorkflowRun {workflow_run_id} not found after retry, skipping event tracking")
+                logger.error(
+                    f"WorkflowRun {workflow_run_id} not found after retry, skipping event tracking",
+                    exc_info=False,
+                )
                 return
         
         event = WorkflowTrackingEvent(
@@ -109,6 +128,7 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
             - completed_at (datetime, optional): When the step completed
             - result (dict, optional): Step execution result data
             - error_message (str, optional): Error message if step failed
+            - result (dict, optional): May include decided_by / comment for submitter emails (engine)
     """
     from core_platform.db.async_session import get_async_session
     from core_platform.entities.workflow.step_run import StepRun
@@ -169,6 +189,47 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
             f"status={data['status']}, completed_at={data.get('completed_at')}"
         )
 
+        # Engine-owned notifications (only statuses that may trigger mail).
+        st = str(data["status"])
+        if st in _STEP_NOTIFY_STATUSES:
+            step_result = data.get("result") if isinstance(data.get("result"), dict) else None
+            from core_platform.db.async_session import get_async_session_context
+            from core_platform.services.workflow.step_run_notifications import (
+                dispatch_notifications_for_step_transition,
+            )
+
+            tid = _activity_correlation_ids()
+            logger.info(
+                f"[UPDATE-STEP-STATUS] invoking step_run_notifications workflow_run_id={data['workflow_run_id']} "
+                f"step_id={data['step_id']} status={st} has_result={step_result is not None}",
+                extra={
+                    "component": "step_status_activity",
+                    "workflow_run_id": str(data["workflow_run_id"]),
+                    "step_id": data["step_id"],
+                    "status": st,
+                },
+            )
+            try:
+                async with get_async_session_context() as notify_session:
+                    await dispatch_notifications_for_step_transition(
+                        notify_session,
+                        workflow_run_id=UUID(data["workflow_run_id"]),
+                        step_id=data["step_id"],
+                        new_status=st,
+                        step_result=step_result,
+                        log_extra=tid or None,
+                    )
+            except Exception as notify_err:
+                logger.warning(
+                    f"update_step_status post-commit notifications failed (non-critical): {notify_err}",
+                    extra={
+                        "component": "step_status_activity",
+                        "workflow_run_id": str(data["workflow_run_id"]),
+                        "step_id": data["step_id"],
+                    },
+                    exc_info=True,
+                )
+
 
 @activity.defn
 async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
@@ -223,7 +284,7 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
                     f"WorkflowRun {workflow_run_id} not found in database. "
                     f"The workflow_run must be created and committed before starting the Temporal workflow."
                 )
-                logger.error(error_msg)
+                logger.error(error_msg, exc_info=False)
                 raise ValueError(error_msg)
 
         logger.info(f"Verified workflow_run {workflow_run_id} exists")
