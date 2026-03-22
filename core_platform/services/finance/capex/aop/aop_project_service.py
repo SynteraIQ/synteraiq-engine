@@ -31,6 +31,8 @@ from core_platform.utils.fiscal_year import get_current_fiscal_year
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
+from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
+from core_platform.utils.currency_utils import normalize_unit
 
 logger = get_logger(__name__)
 
@@ -1747,6 +1749,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     errors=["PROJECT_NOT_FOUND"]
                 )
 
+            dept = getattr(project, "department_entity", None)
+
             # Build response with ALL fields from Excel
             response = {
                 "id": str(project.id),
@@ -1754,6 +1758,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "name": project.name,
                 "description": project.description,
                 "department_id": str(project.department_id) if project.department_id else None,
+                "department_name": dept.name if dept is not None else None,
+                "department_code": dept.code if dept is not None else None,
                 "type": project.type,
                 "nature": project.nature,
                 "priority": project.priority,
@@ -1770,6 +1776,28 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "updated_at": project.updated_at.isoformat() if project.updated_at else None,
                 "years": []
             }
+
+            # Excel reference project cost (same semantics as list/search — not total planned budget)
+            if project.project_cost is not None:
+                response["project_cost"] = float(project.project_cost)
+                display_unit = normalize_unit("Lacs")
+                cost_fields = AOPMapper.build_amount_fields(
+                    "project_cost",
+                    amount_abs=Decimal(str(project.project_cost)),
+                    currency_unit=display_unit,
+                )
+                display_value = cost_fields.get("project_cost_display_value")
+                curr = project.currency or "INR"
+                response["project_cost_display"] = (
+                    AOPMapper.format_currency(
+                        float(display_value), currency=curr, value_is_display_unit=True
+                    )
+                    if display_value is not None
+                    else AOPMapper.format_currency(0.0, currency=curr, value_is_display_unit=True)
+                )
+            else:
+                response["project_cost"] = None
+                response["project_cost_display"] = None
 
             # Add year allocations with available_budget
             if project.years:
