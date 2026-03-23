@@ -23,6 +23,10 @@ class ReadinessResponse(BaseModel):
     database: str = Field(..., description="Database connection status")
     uptime_seconds: int = Field(..., description="Service uptime in seconds")
     error: Optional[str] = Field(None, description="Error message if not ready")
+    mail_api: Optional[str] = Field(
+        None,
+        description="configured | not_configured | disabled (MAIL_API_DISABLE)",
+    )
 
 
 class LivenessResponse(BaseModel):

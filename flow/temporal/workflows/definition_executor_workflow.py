@@ -986,12 +986,19 @@ class DefinitionExecutorWorkflow:
                                 decided_at = datetime.fromisoformat(decided_at.replace('Z', '+00:00')).replace(tzinfo=None)
 
                     rejection_reason = (decision_obj.comment or "") if decision_obj else ""
+                    # decided_by required for submitter notification (step_run_notifications._submitter_decision_from_result)
                     await self._update_step_status(
                         step_id=step.id,
                         status="rejected",
                         started_at=decided_at if decided_at else step_end_time.replace(tzinfo=None),
                         completed_at=step_end_time.replace(tzinfo=None),
-                        result={"decision": "rejected", "actor_id": actor_id, "rejection_reason": rejection_reason}
+                        result={
+                            "decision": "rejected",
+                            "actor_id": actor_id,
+                            "decided_by": actor_id,
+                            "rejection_reason": rejection_reason,
+                            "comment": rejection_reason,
+                        },
                     )
                     await self._update_state()
 
@@ -1061,7 +1068,10 @@ class DefinitionExecutorWorkflow:
                 if decision_obj:
                     merged_result["approval_notes"] = decision_obj.comment or ""
                     merged_result["decision"] = "approved"
-                    merged_result["actor_id"] = str(decision_obj.actor_id) if decision_obj.actor_id else None
+                    aid = str(decision_obj.actor_id) if decision_obj.actor_id else None
+                    merged_result["actor_id"] = aid
+                    # Preserve decided_by from earlier handler update, or set from approver
+                    merged_result["decided_by"] = merged_result.get("decided_by") or aid
             await self._update_step_status(
                 step_id=step.id,
                 status=step_status,

@@ -104,6 +104,64 @@ class NotificationDispatcher(BaseService):
     def get_service_name(self) -> str:
         return "NotificationDispatcher"
 
+    def _snapshot_context_for_log(self, context: Dict[str, Any]) -> Dict[str, Any]:
+        """Small non-PII subset for notification_delivery_logs rows."""
+        if not context:
+            return {}
+        keys = (
+            "proposal_id",
+            "proposal_title",
+            "workflow_run_id",
+            "step_run_id",
+            "approval_request_id",
+            "session",
+        )
+        out: Dict[str, Any] = {}
+        for k in keys:
+            if k not in context or context[k] is None:
+                continue
+            v = context[k]
+            if isinstance(v, UUID):
+                out[k] = str(v)
+            elif isinstance(v, str):
+                out[k] = v[:500]
+            else:
+                out[k] = str(v)[:500]
+        return out
+
+    async def _record_delivery_log(
+        self,
+        *,
+        recipient_id: UUID,
+        notification_type: NotificationType,
+        channel: str,
+        status: str,
+        detail_message: Optional[str] = None,
+        context: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Best-effort append-only audit; never raises."""
+        try:
+            from core_platform.entities.core.notification_delivery_log import (
+                NotificationDeliveryLog,
+            )
+
+            dm = detail_message
+            if dm and len(dm) > 4000:
+                dm = dm[:3997] + "..."
+
+            row = NotificationDeliveryLog(
+                recipient_user_id=recipient_id,
+                notification_type=notification_type.value,
+                channel=channel,
+                status=status,
+                detail_message=dm,
+                context_snapshot=self._snapshot_context_for_log(context or {}) or None,
+            )
+            self.session.add(row)
+            await self.session.flush()
+        except Exception as e:
+            logger.warning("notification_delivery_log insert failed: %s", e)
+
     async def dispatch(
         self,
         notification_type: NotificationType,
@@ -231,6 +289,14 @@ class NotificationDispatcher(BaseService):
                 f"Notification not sent: user={recipient_id} type={notification_type.value} "
                 "reason=notifications_master_disabled"
             )
+            await self._record_delivery_log(
+                recipient_id=recipient_id,
+                notification_type=notification_type,
+                channel="dispatch",
+                status="skipped",
+                detail_message="notifications_master_disabled",
+                context=context,
+            )
             return {
                 "recipient_id": str(recipient_id),
                 "success": False,
@@ -244,6 +310,14 @@ class NotificationDispatcher(BaseService):
             logger.warning(
                 f"Notification not sent: user={recipient_id} type={notification_type.value} "
                 "reason=user_not_found"
+            )
+            await self._record_delivery_log(
+                recipient_id=recipient_id,
+                notification_type=notification_type,
+                channel="dispatch",
+                status="skipped",
+                detail_message="user_not_found",
+                context=context,
             )
             return {
                 "recipient_id": str(recipient_id),
@@ -261,6 +335,14 @@ class NotificationDispatcher(BaseService):
                 logger.info(
                     f"Notification channel skipped: user={recipient_id} type={notification_type.value} "
                     f"channel={channel.value} reason=user_pref_disabled"
+                )
+                await self._record_delivery_log(
+                    recipient_id=recipient_id,
+                    notification_type=notification_type,
+                    channel=channel.value,
+                    status="skipped",
+                    detail_message="user_pref_disabled",
+                    context=context,
                 )
                 continue
 
@@ -291,10 +373,26 @@ class NotificationDispatcher(BaseService):
                             f"Notification email sent: user={recipient_id} type={notification_type.value} "
                             f"provider={result.get('provider') or 'email'}"
                         )
+                        await self._record_delivery_log(
+                            recipient_id=recipient_id,
+                            notification_type=notification_type,
+                            channel="email",
+                            status="sent",
+                            detail_message=result.get("message_id"),
+                            context=context,
+                        )
                     else:
                         logger.warning(
                             f"Notification email failed: user={recipient_id} type={notification_type.value} "
                             f"message={(result.get('message') or '')[:200]}"
+                        )
+                        await self._record_delivery_log(
+                            recipient_id=recipient_id,
+                            notification_type=notification_type,
+                            channel="email",
+                            status="failed",
+                            detail_message=(result.get("message") or "email_send_failed")[:4000],
+                            context=context,
                         )
 
                 elif channel == NotificationChannel.IN_APP:
@@ -306,9 +404,18 @@ class NotificationDispatcher(BaseService):
                         context=context
                     )
                     channel_results["in_app"] = result
+                    _ok = bool(result.get("sent") or result.get("success", False))
                     logger.info(
                         f"Notification in_app: user={recipient_id} type={notification_type.value} "
-                        f"created={result.get('sent') or result.get('success', False)}"
+                        f"created={_ok}"
+                    )
+                    await self._record_delivery_log(
+                        recipient_id=recipient_id,
+                        notification_type=notification_type,
+                        channel="in_app",
+                        status="sent" if _ok else "failed",
+                        detail_message=result.get("notification_id"),
+                        context=context,
                     )
 
                 elif channel == NotificationChannel.TEAMS:
@@ -319,9 +426,18 @@ class NotificationDispatcher(BaseService):
                         context=context
                     )
                     channel_results["teams"] = result
+                    _tok = bool(result.get("sent") or result.get("success", False))
                     logger.info(
                         f"Notification teams: user={recipient_id} type={notification_type.value} "
-                        f"sent={result.get('sent') or result.get('success', False)}"
+                        f"sent={_tok}"
+                    )
+                    await self._record_delivery_log(
+                        recipient_id=recipient_id,
+                        notification_type=notification_type,
+                        channel="teams",
+                        status="sent" if _tok else "failed",
+                        detail_message=None,
+                        context=context,
                     )
 
             except Exception as e:
@@ -331,6 +447,14 @@ class NotificationDispatcher(BaseService):
                     exc_info=True,
                 )
                 channel_results[channel.value] = {"sent": False, "error": str(e)}
+                await self._record_delivery_log(
+                    recipient_id=recipient_id,
+                    notification_type=notification_type,
+                    channel=channel.value,
+                    status="failed",
+                    detail_message=str(e),
+                    context=context,
+                )
 
         # Determine overall success
         any_sent = any(

@@ -290,6 +290,49 @@ class WorkflowSubmissionService(BaseService):
             }
             # Note: submitted_by, submitted_at already set early in method
             proposal.updated_by = submitted_by
+
+            # 6. Reserve budget now that the proposal is submitted
+            logger.info(f"💰 Reserving budget on visual workflow submission...")
+            try:
+                await proposal_service._reserve_budget_on_proposal_creation(
+                    proposal=proposal,
+                    reserved_by=submitted_by,
+                )
+                logger.info(f"✅ Budget reserved for submitted proposal {proposal.id}")
+            except Exception as budget_err:
+                logger.warning(
+                    f"⚠️ Budget reservation failed (workflow still proceeds): {budget_err}",
+                    exc_info=True,
+                )
+
+            try:
+                from core_platform.entities.core.notification_types import NotificationType
+                from core_platform.services.notification_dispatcher import send_notification
+
+                submitter_id = proposal.submitted_by or submitted_by
+                if submitter_id:
+                    body = (
+                        f'Your proposal "{proposal.name}" ({proposal.proposal_no}) was submitted successfully '
+                        f"and is now in the approval workflow."
+                    )
+                    await send_notification(
+                        session=self.session,
+                        notification_type=NotificationType.PROPOSAL_SUBMITTED,
+                        recipients=[submitter_id],
+                        context={
+                            "proposal_no": proposal.proposal_no,
+                            "proposal_name": proposal.name,
+                            "proposal_id": str(proposal.id),
+                            "workflow_run_id": str(workflow_run_id),
+                        },
+                        message_override=body,
+                    )
+            except Exception as notify_err:
+                logger.warning(
+                    f"⚠️ Submit confirmation notification failed (visual workflow still complete): {notify_err}",
+                    exc_info=True,
+                )
+
             # FastAPI will commit at end of request
 
             logger.info("="*80)
@@ -427,11 +470,61 @@ class WorkflowSubmissionService(BaseService):
             logger.info(f"📝 Stored Temporal workflow ID in workflow_run for signal routing")
 
             # 6. Update proposal status ONLY AFTER workflow infrastructure is ready
-            logger.info(f"🔄 [STEP 6/6] Updating proposal with workflow information...")
+            logger.info(f"🔄 [STEP 6/7] Updating proposal with workflow information...")
             await self._update_proposal_for_workflow(
                 proposal, workflow_def, workflow_run, current_user_id, notes
             )
             logger.info(f"✅ Proposal updated: status='{proposal.status}', locked={proposal.is_locked}")
+
+            # 7. Reserve budget NOW that the proposal is actually submitted
+            # Budget is intentionally NOT reserved at draft-create time so that
+            # "Save as Draft" does not affect available-budget numbers.
+            logger.info(f"💰 [STEP 7/7] Reserving budget on submission...")
+            try:
+                from ..proposal import CapExProposalService
+                proposal_svc = CapExProposalService(self.session)
+                await proposal_svc._reserve_budget_on_proposal_creation(
+                    proposal=proposal,
+                    reserved_by=current_user_id,
+                )
+                logger.info(f"✅ Budget reserved for submitted proposal {proposal.id}")
+            except Exception as budget_err:
+                logger.warning(
+                    f"⚠️ Budget reservation failed (workflow still proceeds): {budget_err}",
+                    exc_info=True,
+                )
+
+            # 8. Notify submitter that the proposal entered the approval workflow
+            try:
+                from core_platform.entities.core.notification_types import NotificationType
+                from core_platform.services.notification_dispatcher import send_notification
+
+                submitter_id = proposal.submitted_by or current_user_id
+                if submitter_id:
+                    body = (
+                        f'Your proposal "{proposal.name}" ({proposal.proposal_no}) was submitted successfully '
+                        f"and is now in the approval workflow."
+                    )
+                    await send_notification(
+                        session=self.session,
+                        notification_type=NotificationType.PROPOSAL_SUBMITTED,
+                        recipients=[submitter_id],
+                        context={
+                            "proposal_no": proposal.proposal_no,
+                            "proposal_name": proposal.name,
+                            "proposal_id": str(proposal.id),
+                            "workflow_run_id": str(workflow_run.id),
+                        },
+                        message_override=body,
+                    )
+                    logger.info(
+                        f"✅ PROPOSAL_SUBMITTED notification queued for user {submitter_id}"
+                    )
+            except Exception as notify_err:
+                logger.warning(
+                    f"⚠️ Submit confirmation notification failed (workflow still complete): {notify_err}",
+                    exc_info=True,
+                )
 
             # FastAPI will commit at end of request
 

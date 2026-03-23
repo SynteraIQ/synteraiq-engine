@@ -812,9 +812,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         logger.info(f"  Old Amount: ₹{old_amount:,.2f} {proposal.currency}")
         logger.info(f"  New Amount: ₹{new_amount:,.2f} {proposal.currency}")
 
-        if proposal.status not in ["draft", "returned", "on_hold"]:
+        if proposal.status not in ["returned", "on_hold"]:
             logger.info(
-                f"  ⏭️ Skipped budget adjustment for status '{proposal.status}'",
+                f"  ⏭️ Skipped budget adjustment for status '{proposal.status}' "
+                f"(only returned/on_hold adjust reserved budget; drafts have no reservation)",
                 extra={"proposal_id": str(proposal.id)},
             )
             return
@@ -1692,11 +1693,10 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             await session.refresh(proposal)  # Refresh to load cross_util_request relationship
             self.logger.info(f"✅ Created CrossUtilizationRequest {cross_util_request.id} for proposal {proposal.id} (draft: {proposal.status == 'draft'})")
 
-        # Reserve budget for draft - increase reserved_amount
-        await self._reserve_budget_on_proposal_creation(
-            proposal=proposal,
-            reserved_by=created_by
-        )
+        # NOTE: Budget reservation is intentionally NOT done at draft-create time.
+        # Reserving budget happens only when the proposal is actually submitted
+        # (via WorkflowSubmissionService.submit_proposal_to_workflow) so that
+        # "Save as Draft" does not affect the available budget numbers.
 
         # Write to entity audit table (capex_proposal_audits) for Version History
         try:
@@ -2493,45 +2493,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Get creator name for audit trail
         creator_name = await self._get_user_display_name(created_by)
 
-        # Query budget allocation to get current (after) state
-        # IMPORTANT: Drafts update reserved_amount, not allocated_amount!
-        before_reserved = Decimal(0)
-        after_reserved = Decimal(0)
-        before_allocated = Decimal(0)
-        after_allocated = Decimal(0)
-        before_available = Decimal(0)
-        after_available = Decimal(0)
-
-        if proposal.aop_project_id and proposal.category == 'budgeted':
-            try:
-                fiscal_year_int = proposal.fiscal_year if isinstance(proposal.fiscal_year, int) else int(proposal.fiscal_year)
-                budget_allocation = await self._budget_repo.find_one(
-                    account_id=proposal.account_id,
-                    aop_project_id=proposal.aop_project_id,
-                    fiscal_year=fiscal_year_int,
-                    is_active=True
-                )
-
-                if budget_allocation:
-                    # Current state is AFTER (budget already updated)
-                    after_reserved = budget_allocation.reserved  # Draft reserves budget!
-                    after_allocated = budget_allocation.allocated_amount  # No change for draft
-                    after_available = budget_allocation.available_budget
-
-                    # Before state = current - proposal amount (for reserved)
-                    before_reserved = after_reserved - proposal.amount
-                    before_allocated = after_allocated  # No change for draft
-                    before_available = after_available + proposal.amount
-
-                logger.info(
-                    f"  📊 Budget state: "
-                    f"reserved {before_reserved} → {after_reserved}, "
-                    f"allocated {before_allocated} → {after_allocated}, "
-                    f"available {before_available} → {after_available}"
-                )
-            except Exception as e:
-                logger.warning(f"Could not capture budget state for audit: {e}")
-
+        # Draft creation does NOT reserve budget — record the creation event
+        # with zero budget movement. Reservation happens on submit.
         movement = CapExBudgetMovement(
             id=uuid4(),
             account_id=proposal.account_id,
@@ -2544,16 +2507,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             amount=proposal.amount,
             currency=proposal.currency,
             fiscal_year=proposal.fiscal_year,
-            before_reserved=before_reserved,       # Draft reserves budget
-            after_reserved=after_reserved,         # Draft reserves budget
-            before_allocated=before_allocated,     # No change for draft (stays 0)
-            after_allocated=after_allocated,       # No change for draft (stays 0)
-            before_available=before_available,
-            after_available=after_available,
+            before_reserved=Decimal(0),
+            after_reserved=Decimal(0),
+            before_allocated=Decimal(0),
+            after_allocated=Decimal(0),
+            before_available=Decimal(0),
+            after_available=Decimal(0),
             cross_util_request_id=None,
             performed_by=created_by,
             performed_at=datetime.now(),
-            reason=f"Proposal created as draft - budget reserved by {creator_name}",
+            reason=f"Proposal created as draft by {creator_name} (no budget reserved yet)",
             context={
                 "created_by_name": creator_name,
                 "proposal_no": proposal.proposal_no,

@@ -58,6 +58,22 @@ async def send_mail(
         logger.error("httpx not installed - cannot use Mail API client")
         return {"success": False, "error": "httpx not available"}
 
+    # SSL verification strategy (evaluated in priority order):
+    #  1. MAIL_API_VERIFY_SSL=false  → skip verification entirely (on-prem / internal network)
+    #  2. MAIL_API_CA_BUNDLE=<path>  → custom CA bundle (server omits intermediate certs)
+    #  3. default                    → standard certifi verification
+    verify_ssl = getattr(settings, "MAIL_API_VERIFY_SSL", True)
+    ca_bundle = getattr(settings, "MAIL_API_CA_BUNDLE", "") or ""
+    verify: Any = True
+    if not verify_ssl:
+        verify = False
+        logger.debug("Mail API SSL verification disabled (MAIL_API_VERIFY_SSL=false)")
+    elif ca_bundle:
+        import ssl as _ssl
+
+        ctx = _ssl.create_default_context(cafile=ca_bundle)
+        verify = ctx
+
     # Multipart form identical to curl --form / scripts/send_ghial_mail_test.py:
     # each field as (name, (None, value)) so httpx sends multipart parts, not urlencoded.
     parts: List[Tuple[str, Tuple[Optional[str], Any]]] = []
@@ -77,7 +93,7 @@ async def send_mail(
                 ("attachments", (filename, content, "application/octet-stream"))
             )
 
-    async with httpx.AsyncClient(timeout=timeout, http2=False) as client:
+    async with httpx.AsyncClient(timeout=timeout, http2=False, verify=verify) as client:
         response = await client.post(url, files=parts)
 
     if response.status_code in (200, 201, 202):

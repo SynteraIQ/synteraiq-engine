@@ -154,10 +154,11 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
             return
         
         # Update status
+        old_status = step_run.status
         logger.info(
             f"🔍 [UPDATE-STEP-STATUS] BEFORE updating step status | "
             f"workflow_run_id={data['workflow_run_id']}, step_id={data['step_id']}, "
-            f"old_status={step_run.status}, new_status={data['status']}"
+            f"old_status={old_status}, new_status={data['status']}"
         )
 
         step_run.status = data["status"]
@@ -190,8 +191,10 @@ async def update_step_status_activity(data: Dict[str, Any]) -> None:
         )
 
         # Engine-owned notifications (only statuses that may trigger mail).
+        # Skip when the status hasn't actually changed to avoid duplicate dispatches
+        # (the workflow calls _update_step_status twice for approval steps).
         st = str(data["status"])
-        if st in _STEP_NOTIFY_STATUSES:
+        if st in _STEP_NOTIFY_STATUSES and old_status != st:
             step_result = data.get("result") if isinstance(data.get("result"), dict) else None
             from core_platform.db.async_session import get_async_session_context
             from core_platform.services.workflow.step_run_notifications import (

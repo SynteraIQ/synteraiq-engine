@@ -41,7 +41,15 @@ class EmailService(BaseService):
         self.mail_api_url = (getattr(settings, "MAIL_API_URL", None) or "").strip()
         self.mail_api_enabled = bool(self.mail_api_url)
         if self.mail_api_enabled:
-            logger.info("EmailService: Mail API only")
+            verify_ssl = getattr(settings, "MAIL_API_VERIFY_SSL", True)
+            ca_bundle = getattr(settings, "MAIL_API_CA_BUNDLE", "") or ""
+            if not verify_ssl:
+                ssl_mode = "ssl=OFF (MAIL_API_VERIFY_SSL=false)"
+            elif ca_bundle:
+                ssl_mode = f"ssl=custom_ca ({ca_bundle})"
+            else:
+                ssl_mode = "ssl=default_certifi"
+            logger.info(f"EmailService: Mail API only | {ssl_mode}")
         else:
             logger.warning(
                 "EmailService: Mail API not configured (set MAIL_API_URL or unset MAIL_API_DISABLE)"

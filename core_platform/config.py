@@ -104,6 +104,8 @@ class Settings(BaseSettings):
         )
     )
     MAIL_API_TIMEOUT: int = int(os.getenv("MAIL_API_TIMEOUT", "30"))
+    MAIL_API_CA_BUNDLE: str = os.getenv("MAIL_API_CA_BUNDLE", "").strip()
+    MAIL_API_VERIFY_SSL: bool = os.getenv("MAIL_API_VERIFY_SSL", "false").lower() not in ("0", "false", "no")
 
     # Frontend
     FRONTEND_URL: str = "http://localhost:3000"
@@ -189,9 +191,9 @@ class Settings(BaseSettings):
 
     FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
-    # Notifications: in-app bell/DB notifications (disable until client polling/UI is ready)
+    # Notifications: in-app bell/DB notifications (on by default; set NOTIFICATION_IN_APP_ENABLED=false to disable)
     NOTIFICATION_IN_APP_ENABLED: bool = (
-        os.getenv("NOTIFICATION_IN_APP_ENABLED", "false").lower() == "true"
+        os.getenv("NOTIFICATION_IN_APP_ENABLED", "true").lower() == "true"
     )
     # Teams webhook cards from NotificationDispatcher (off by default; email-only operation)
     NOTIFICATION_TEAMS_ENABLED: bool = (

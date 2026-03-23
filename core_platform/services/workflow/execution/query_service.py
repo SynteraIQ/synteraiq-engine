@@ -241,10 +241,10 @@ class WorkflowQueryService(BaseService):
                 offset=0
             )
 
-            # Filter for pending/running status
+            # Awaiting approver action: pending (not yet active), running, waiting (signal), on_hold
             step_runs = [
                 step for step in step_runs
-                if step.status in ['pending', 'running']
+                if step.status in ('pending', 'running', 'waiting', 'on_hold')
             ]
 
             # Filter by assigned user if provided

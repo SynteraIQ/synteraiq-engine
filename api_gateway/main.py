@@ -268,6 +268,20 @@ async def lifespan(app: FastAPI):
         logger.warning(f"⚠️  Failed to pre-warm AskIQ services: {e}")
         # Don't fail startup, services will lazy-initialize on first use
 
+    # Mail API: warn when transactional email cannot send (notifications, OTP, etc.)
+    try:
+        from core_platform.config import settings as _settings
+
+        _mail_disable = os.getenv("MAIL_API_DISABLE", "").lower() in ("1", "true", "yes")
+        if not _mail_disable and not (_settings.MAIL_API_URL or "").strip():
+            logger.warning(
+                "⚠️  MAIL_API_URL is not configured: transactional email will not send until "
+                "MAIL_API_URL or MAIL_API_URL_DEFAULT is set (see core_platform/config.py). "
+                "Set MAIL_API_DISABLE=1 only if using an alternate mail integration."
+            )
+    except Exception as e:
+        logger.debug("Mail config startup check skipped: %s", e)
+
     logger.info("✅ API Gateway startup complete")
     logger.info("=" * 60)
 
