@@ -2458,6 +2458,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         _ZERO = UUID("00000000-0000-0000-0000-000000000000")
         ws_id = proposal.workspace_id if proposal.workspace_id else _ZERO
 
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = CapExProposalAudit(
             id=uuid4(),
             entity_id=proposal.id,
@@ -2472,7 +2473,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             account_id=proposal.account_id,
             playbook_id=getattr(proposal, "playbook_id", None),
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     async def _create_proposal_creation_audit_trail(
         self,

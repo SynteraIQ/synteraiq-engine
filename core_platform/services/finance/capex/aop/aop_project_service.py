@@ -98,7 +98,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             account_id=getattr(project, "account_id", None),
             playbook_id=getattr(project, "playbook_id", None),
         )
-        session.add(audit)
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
+        await safe_audit_write(session, audit)
 
     @log_timing("create_aop_project")
     async def create_project(

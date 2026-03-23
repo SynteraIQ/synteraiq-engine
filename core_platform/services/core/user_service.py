@@ -141,6 +141,7 @@ class UserService(BaseService):
                 "status": getattr(u, "status", None),
             }
 
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = UserAuditLog(
             id=uuid4(),
             entity_id=user.id,
@@ -151,7 +152,7 @@ class UserService(BaseService):
             affected_user_id=user.id,
             affected_email=getattr(user, "email", None),
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     # ========================================================================
     # Clean Architecture Methods with ServiceResult

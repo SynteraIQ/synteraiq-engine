@@ -81,6 +81,7 @@ class RoleService(BaseService):
             }
 
         now = datetime.now(timezone.utc)
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = RoleAuditLog(
             id=uuid4(),
             entity_id=role.id,
@@ -94,7 +95,7 @@ class RoleService(BaseService):
             changed_by=performed_by,
             changed_at=now,
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     # ========================================================================
     # Clean Architecture Methods with ServiceResult

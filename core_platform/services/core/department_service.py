@@ -60,6 +60,7 @@ class DepartmentService(BaseService):
                 "cost_center": getattr(d, "cost_center", None),
             }
 
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = DepartmentAuditLog(
             id=uuid4(),
             entity_id=department.id,
@@ -72,7 +73,7 @@ class DepartmentService(BaseService):
             account_id=getattr(department, "account_id", None),
             workspace_id=getattr(department, "workspace_id", None),
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     # ========================================================================
     # Core CRUD Operations

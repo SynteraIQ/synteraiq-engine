@@ -331,6 +331,7 @@ class DeletionGuardrailsService:
             confirmed: Whether deletion was confirmed and executed
         """
         try:
+            from core_platform.services.audit.entity_audit_writers import safe_audit_write
 
             audit_log = AuditLog(
                 entity_type=deletion_type.value,
@@ -344,8 +345,7 @@ class DeletionGuardrailsService:
                 }
             )
 
-            self.session.add(audit_log)
-            await self.session.flush()
+            await safe_audit_write(self.session, audit_log)
 
             logger.info(
                 f"Audit log created for {deletion_type.value} deletion: "
@@ -354,7 +354,6 @@ class DeletionGuardrailsService:
 
         except Exception as e:
             logger.error(f"Error creating deletion audit log: {e}", exc_info=True)
-            # Don't fail the operation if audit logging fails
 
     async def generate_deletion_token(
         self,

@@ -75,8 +75,8 @@ class AuditLogger:
                 request_metadata=request_metadata or {}
             )
             
-            self.session.add(audit_log)
-            await self.session.flush()
+            from core_platform.services.audit.entity_audit_writers import safe_audit_write
+            await safe_audit_write(self.session, audit_log)
             
             # Log to application logs as well
             log_level = "error" if error_message else "info"

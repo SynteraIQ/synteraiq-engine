@@ -100,6 +100,7 @@ class AccountService(BaseService):
                 "primary_email": getattr(a, "primary_email", None),
             }
 
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = AccountAuditLog(
             id=uuid4(),
             entity_id=account.id,
@@ -111,7 +112,7 @@ class AccountService(BaseService):
             account_name=getattr(account, "name", None) or getattr(account, "display_name", None),
             subscription_tier=getattr(account, "subscription_tier", None),
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     async def _get_account_repo(self) -> 'AccountRepository':
         """Get or create AccountRepository."""

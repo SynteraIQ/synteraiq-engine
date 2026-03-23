@@ -3,6 +3,11 @@ Shared helpers to write entity audit rows for Version History.
 
 Used by services and repositories that create/update entities
 so Version History UI can list and show versions.
+
+IMPORTANT: all audit writes use ``safe_audit_write`` which runs the
+INSERT inside a SAVEPOINT.  If the audit INSERT fails (e.g. schema
+drift, missing columns) the savepoint is rolled back and the pending
+object is expunged — the parent transaction is **never** affected.
 """
 
 from typing import Any, Dict, Optional
@@ -11,10 +16,41 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import make_transient
 
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+async def safe_audit_write(session: AsyncSession, audit_obj: Any) -> None:
+    """Persist *audit_obj* inside a SAVEPOINT so failures never break the
+    caller's transaction.
+
+    If the INSERT fails the object is expunged from the session and the
+    error is logged as a warning — but the parent transaction continues.
+    """
+    try:
+        async with session.begin_nested():
+            session.add(audit_obj)
+            await session.flush()
+    except Exception as exc:
+        logger.warning(
+            "Audit write failed (non-blocking): %s — %s",
+            type(audit_obj).__name__,
+            exc,
+            exc_info=True,
+        )
+        try:
+            if audit_obj in session:
+                await session.refresh(audit_obj)
+        except Exception:
+            pass
+        try:
+            make_transient(audit_obj)
+            session.expunge(audit_obj)
+        except Exception:
+            pass
 
 
 async def write_budget_allocation_audit(
@@ -67,4 +103,4 @@ async def write_budget_allocation_audit(
         total_budget=Decimal(str(total)) if total is not None else None,
         budget_display=display,
     )
-    session.add(audit)
+    await safe_audit_write(session, audit)

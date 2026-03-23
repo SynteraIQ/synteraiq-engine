@@ -59,6 +59,7 @@ class WorkspaceService(BaseService):
                 "is_default": getattr(w, "is_default", None),
             }
 
+        from core_platform.services.audit.entity_audit_writers import safe_audit_write
         audit = WorkspaceAuditLog(
             id=uuid4(),
             entity_id=workspace.id,
@@ -70,7 +71,7 @@ class WorkspaceService(BaseService):
             workspace_name=getattr(workspace, "name", None),
             account_id=getattr(workspace, "account_id", None),
         )
-        session.add(audit)
+        await safe_audit_write(session, audit)
 
     async def _get_workspace_repo(self) -> 'WorkspaceRepository':
         if not self._workspace_repo:
