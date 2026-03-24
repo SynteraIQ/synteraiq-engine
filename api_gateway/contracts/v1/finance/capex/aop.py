@@ -133,6 +133,23 @@ class CreateAOPProjectRequest(BaseRequest):
         description="Project category"
     )
 
+    location: Optional[str] = Field(
+        None,
+        max_length=200,
+        description="Project location / site",
+    )
+
+    project_cost: Optional[Decimal] = Field(
+        None,
+        description="Reference project cost from planning (optional)",
+    )
+
+    currency: Optional[str] = Field(
+        None,
+        max_length=3,
+        description="ISO 4217 currency code",
+    )
+
     budget_type: Literal["budgeted", "unbudgeted"] = Field(
         "budgeted",
         description="Budgeted or Unbudgeted project",

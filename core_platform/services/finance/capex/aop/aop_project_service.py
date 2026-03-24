@@ -194,6 +194,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     if y.get('fiscal_year') == current_fy:
                         y['planned'] = 0
 
+            # Currency: API optional; defaults to INR on model
+            _cur = project_data.get('currency')
+            _currency_str = (str(_cur).strip().upper()[:3] if _cur else 'INR')
+
             # Create project using repository
             project_entity = AOPProject(
                 account_id=account_id,
@@ -212,6 +216,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 category=project_data.get('category'),
                 location=project_data.get('location'),
                 project_cost=project_data.get('project_cost'),  # NEW: Store project_cost (optional, for reference)
+                covered_in_mytp=bool(project_data.get('covered_in_mytp', False)),
+                currency=_currency_str,
                 fiscal_year=project_data.get('fiscal_year'),
                 budget_type=budget_type,
                 created_by=user_id,
