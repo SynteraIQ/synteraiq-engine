@@ -379,10 +379,8 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         step_run = StepRun(
             id=uuid4(),
             workflow_run_id=workflow_run_id,
-            step_id=step_id,
+            step_definition_id=step_id,
             status=status,
-            assigned_to=assigned_to or [],
-            approvals_received=[],
             created_at=datetime.utcnow()
         )
 
@@ -409,7 +407,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
         query = select(StepRun).where(
             and_(
                 StepRun.workflow_run_id == workflow_run_id,
-                StepRun.step_id == step_id
+                StepRun.step_definition_id == step_id
             )
         )
 

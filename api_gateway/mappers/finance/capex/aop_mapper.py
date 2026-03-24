@@ -194,7 +194,7 @@ class AOPMapper(BaseDisplayMapper):
             'type': project.type or 'capex',
             'nature': project.nature or 'new',
             'priority': project.priority or 'medium',
-            'project_cost': float(project.project_cost) if project.project_cost else None,
+            'project_cost': float(project.project_cost) if project.project_cost is not None else None,
             'io_wbs_issued': project.io_wbs_issued or False,
             'wbs_number': project.wbs_number,
             'covered_in_mytp': project.covered_in_mytp or False,

@@ -17,6 +17,7 @@ Features:
 from typing import Dict, Any, List, Optional
 from datetime import timedelta, datetime
 from uuid import UUID
+import asyncio
 import logging
 
 from temporalio import workflow
@@ -230,10 +231,37 @@ class DefinitionExecutorWorkflow:
             )
 
             if not step_runs:
-                raise ValueError(
-                    f"No top-level step_runs found for workflow_run_id {self.workflow_run_id}. "
-                    f"Step_runs should have been created at submission time."
-                )
+                # Transaction may not have propagated yet -- wait and retry
+                _max_retries = 3
+                for _attempt in range(1, _max_retries + 1):
+                    workflow.logger.warning(
+                        f"⏳ No step_runs found (attempt {_attempt}/{_max_retries}), "
+                        f"waiting for transaction commit...",
+                        extra={"workflow_run_id": str(self.workflow_run_id)}
+                    )
+                    await asyncio.sleep(2)
+                    step_runs_result = await workflow.execute_activity(
+                        "get_step_runs_for_workflow_run",
+                        args=[{"workflow_run_id": str(self.workflow_run_id)}],
+                        task_queue=ACTIVITY_TASK_QUEUE,
+                        start_to_close_timeout=timedelta(seconds=30),
+                    )
+                    all_step_runs = step_runs_result.get("step_runs", [])
+                    step_runs = [
+                        sr for sr in all_step_runs
+                        if not sr.get("parent_group_id")
+                    ]
+                    if step_runs:
+                        workflow.logger.info(
+                            f"✅ Found {len(step_runs)} step_runs on retry attempt {_attempt}"
+                        )
+                        break
+                else:
+                    raise ValueError(
+                        f"No top-level step_runs found for workflow_run_id {self.workflow_run_id} "
+                        f"after {_max_retries} retries. "
+                        f"Step_runs should have been created at submission time."
+                    )
 
             # Execute step_runs in sequence (already ordered by sequence from database)
             # Only top-level steps are processed here - children are executed in nested mode

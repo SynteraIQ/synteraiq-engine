@@ -114,3 +114,8 @@ async def update_step_status(
             f"Failed to update step status",
             extra={"step_id": step_id, "status": status, "error": str(e)}
         )
+        # Re-raise for critical transitions so the workflow fails loudly
+        # instead of silently leaving steps stuck at 'pending'.
+        _critical = {"waiting", "approved", "rejected", "on_hold"}
+        if status in _critical:
+            raise

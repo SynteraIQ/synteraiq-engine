@@ -455,8 +455,15 @@ class WorkflowSubmissionService(BaseService):
             )
             logger.info(f"✅ Created {step_count} step runs for workflow execution")
 
+            # Commit workflow_run + step_runs so the Temporal worker can see them.
+            # Without this, the async workflow races against FastAPI's end-of-request
+            # commit and may query the DB before the data is visible.
+            await self.session.commit()
+            logger.info("💾 Committed workflow_run + step_runs to database")
+
             # 5. Start Temporal workflow (should succeed since we validated availability)
-            # If this fails, transaction will rollback (no orphaned records)
+            # If this fails, the committed records are left behind but the workflow_run
+            # stays in 'running' state and can be retried or cleaned up.
             logger.info(f"🚀 [STEP 5/6] Starting Temporal workflow execution...")
             temporal_workflow_id = await self._start_temporal_workflow(
                 workflow_def=workflow_def,

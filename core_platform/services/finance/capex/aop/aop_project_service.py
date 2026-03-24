@@ -1779,6 +1779,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "wbs_number": project.wbs_number,
                 "covered_in_mytp": project.covered_in_mytp,
                 "currency": project.currency,
+                "budget_type": getattr(project, 'budget_type', None) or 'budgeted',
                 "created_at": project.created_at.isoformat() if project.created_at else None,
                 "updated_at": project.updated_at.isoformat() if project.updated_at else None,
                 "years": []
