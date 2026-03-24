@@ -64,7 +64,7 @@ class AttachmentMapper:
                 "description": attachment.description if hasattr(attachment, 'description') else None,
                 "uploaded_by": str(attachment.uploaded_by) if hasattr(attachment, 'uploaded_by') and attachment.uploaded_by else None,
                 "uploaded_at": AttachmentMapper._format_datetime(attachment.created_at if hasattr(attachment, 'created_at') else None),
-                "metadata": attachment.metadata if hasattr(attachment, 'metadata') else {},
+                "metadata": getattr(attachment, 'ai_metadata', None) or {},
                 "is_public": attachment.is_public if hasattr(attachment, 'is_public') else False,
                 "is_deleted": False
             }

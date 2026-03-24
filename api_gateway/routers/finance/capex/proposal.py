@@ -812,8 +812,9 @@ async def upload_attachment(
             code=service_result.errors[0] if service_result.errors else "UPLOAD_ERROR"
         )
 
+    attachment_dict = AttachmentMapper.to_attachment_dict(service_result.data)
     return handler.success_response(
-        data=service_result.data,
+        data=attachment_dict,
         message="Attachment uploaded successfully"
     )
 
