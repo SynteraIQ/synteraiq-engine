@@ -4,9 +4,10 @@ Workspace dependencies for API Gateway
 
 from typing import Optional
 from uuid import UUID
+
 from fastapi import Depends, HTTPException, status
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.db.async_session import get_async_session
 from core_platform.entities.core.workspace import Workspace

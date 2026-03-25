@@ -36,16 +36,18 @@ class SearchIQ(BaseIQService, ISearchIQ):
         session,
         current_user_id: UUID,
         request_id: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
     ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
             request_id=request_id
         )
-        
-        # Store workspace_id separately
+        if workspace_id is None and account_id is None:
+            raise ValueError("SearchIQ requires workspace_id and/or account_id")
         self.workspace_id = workspace_id
+        self.account_id = account_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -221,8 +223,9 @@ class SearchIQ(BaseIQService, ISearchIQ):
         try:
             # Search knowledge items by content
             knowledge_items = await self.knowledge_item_repo.search_by_content(
-                workspace_id=self.workspace_id,
                 search_term=query,
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
                 status_filter=filters.get("status"),
                 type_filter=filters.get("type"),
                 limit=max_results
@@ -295,8 +298,9 @@ class SearchIQ(BaseIQService, ISearchIQ):
                 attributes = {key.strip(): value.strip()}
                 
                 knowledge_items = await self.knowledge_item_repo.get_by_attributes(
-                    workspace_id=self.workspace_id,
                     attributes=attributes,
+                    workspace_id=self.workspace_id,
+                    account_id=self.account_id if self.workspace_id is None else None,
                     limit=max_results
                 )
             else:
@@ -459,8 +463,9 @@ class SearchIQ(BaseIQService, ISearchIQ):
             
             # Get suggestions from knowledge item titles
             knowledge_items = await self.knowledge_item_repo.search_by_content(
-                workspace_id=self.workspace_id,
                 search_term=query,
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
                 limit=max_suggestions
             )
             
@@ -488,7 +493,10 @@ class SearchIQ(BaseIQService, ISearchIQ):
         """
         try:
             # Get filter options from workspace data
-            stats = await self.knowledge_item_repo.get_workspace_stats(self.workspace_id)
+            stats = await self.knowledge_item_repo.get_workspace_stats(
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
+            )
             
             return {
                 "status_options": list(KnowledgeItemStatus),

@@ -11,6 +11,7 @@ import shutil
 from pathlib import Path
 
 from .base_storage import BaseStorage, StorageResult
+from core_platform.knowledge_scope import knowledge_storage_scope_segment
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +44,7 @@ class FileSystemStorage(BaseStorage):
         self,
         file_content: bytes,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         metadata: Optional[Dict[str, Any]] = None,
         service_type: Optional[str] = None
@@ -54,7 +55,7 @@ class FileSystemStorage(BaseStorage):
         Args:
             file_content: File content as bytes
             filename: Original filename
-            workspace_id: Workspace ID for organization
+            workspace_id: Workspace ID for organization, or None for account-level
             knowledge_item_id: Optional knowledge item ID
             metadata: Optional file metadata
             
@@ -115,7 +116,7 @@ class FileSystemStorage(BaseStorage):
                 processing_time_ms=(datetime.now(timezone.utc) - start_time).total_seconds() * 1000,
                 metadata={
                     "full_path": full_path,
-                    "workspace_id": str(workspace_id),
+                    "workspace_id": knowledge_storage_scope_segment(workspace_id),
                     "knowledge_item_id": str(knowledge_item_id) if knowledge_item_id else None,
                     "original_filename": filename,
                     "stored_at": datetime.now(timezone.utc).isoformat(),
@@ -134,14 +135,14 @@ class FileSystemStorage(BaseStorage):
     async def retrieve_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Retrieve a file from the local file system.
         
         Args:
             file_path: Path to the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control (optional; path validated separately)
             
         Returns:
             StorageResult with file content
@@ -202,14 +203,14 @@ class FileSystemStorage(BaseStorage):
     async def delete_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Delete a file from the local file system.
         
         Args:
             file_path: Path to the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control (optional; path validated separately)
             
         Returns:
             StorageResult with deletion status
@@ -264,7 +265,7 @@ class FileSystemStorage(BaseStorage):
     
     async def list_files(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         prefix: Optional[str] = None
     ) -> StorageResult:
@@ -272,7 +273,7 @@ class FileSystemStorage(BaseStorage):
         List files in the local file system.
         
         Args:
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control (optional; path validated separately)
             knowledge_item_id: Optional knowledge item ID filter
             prefix: Optional path prefix filter
             
@@ -282,11 +283,12 @@ class FileSystemStorage(BaseStorage):
         start_time = datetime.now(timezone.utc)
         
         try:
+            scope = knowledge_storage_scope_segment(workspace_id)
             # Construct search path
             if knowledge_item_id:
-                search_path = os.path.join(self.base_path, str(workspace_id), str(knowledge_item_id))
+                search_path = os.path.join(self.base_path, scope, str(knowledge_item_id))
             else:
-                search_path = os.path.join(self.base_path, str(workspace_id))
+                search_path = os.path.join(self.base_path, scope)
             
             # Check if directory exists
             if not os.path.exists(search_path):

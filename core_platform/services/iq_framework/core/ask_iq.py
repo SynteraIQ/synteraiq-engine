@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..base.base_iq_service import BaseIQService
 from ..base.iq_service_protocols import IQResult, IQContext, AskInput, AskOutput
 from core_platform.utils.logging import get_logger
+from core_platform.knowledge_scope import pinecone_namespace_for_knowledge
 from ai_platform.llm_gateway import create_llm_client
 from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
 from ai_platform.llm_gateway.parser import OutputFormat
@@ -290,10 +291,14 @@ class AskIQ(BaseIQService):
             # Check if we're searching specific documents or all documents
             document_ids = query_context.get("document_ids", []) or []
             manual_ids = query_context.get("manual_ids", []) or []  # New: Manual IDs for prioritized retrieval
-            workspace_id = context.workspace_id
-
-            if not workspace_id:
-                return IQResult.error_result("Workspace ID is required for content retrieval")
+            try:
+                vector_scope = pinecone_namespace_for_knowledge(
+                    context.workspace_id, context.account_id
+                )
+            except ValueError:
+                return IQResult.error_result(
+                    "Account context is required for content retrieval when no workspace is set"
+                )
 
             # Validate: At least one of manual_ids or document_ids must be provided
             if not manual_ids and not document_ids:
@@ -348,7 +353,7 @@ class AskIQ(BaseIQService):
 
                 manual_results = await pinecone_service.search_chunks(
                     query_vector=query_embedding,
-                    workspace_id=str(workspace_id),
+                    workspace_id=vector_scope,
                     knowledge_item_ids=manual_ids,
                     top_k = 2,  # At least 3 chunks, or half of max
                     similarity_threshold=0.3  # Lower threshold for manuals (more permissive)
@@ -395,7 +400,7 @@ class AskIQ(BaseIQService):
 
                     document_results = await pinecone_service.search_chunks(
                         query_vector=query_embedding,
-                        workspace_id=str(workspace_id),
+                        workspace_id=vector_scope,
                         knowledge_item_ids=search_document_ids,
                         top_k=remaining_slots,
                         similarity_threshold=0.3
@@ -718,16 +723,12 @@ IMPORTANT:
             ]
             if len(valid_ids) != len(used_source_ids):
                 logger.warning(
-                    "Some source IDs were invalid. Original: %s, Valid: %s",
-                    used_source_ids,
-                    valid_ids
+                    f"Some source IDs were invalid. Original: {used_source_ids}, Valid: {valid_ids}"
                 )
             used_source_ids = valid_ids
 
             logger.info(
-                "LLM indicated it used %s sources: %s",
-                len(used_source_ids),
-                used_source_ids
+                f"LLM indicated it used {len(used_source_ids)} sources: {used_source_ids}"
             )
 
             num_unique_sources = len(actual_filenames)

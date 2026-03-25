@@ -89,7 +89,7 @@ class DocumentStatusResponse(BaseModel):
 class DocumentResponse(BaseModel):
     """Document information response."""
     id: UUID = Field(..., description="Document ID")
-    workspace_id: UUID = Field(..., description="Workspace ID")
+    workspace_id: Optional[UUID] = Field(None, description="Workspace ID (null for account-level knowledge)")
     department_id: Optional[UUID] = Field(None, description="Department ID")
     department_name: Optional[str] = Field(None, description="Department name")
     type: str = Field(..., description="Document type")

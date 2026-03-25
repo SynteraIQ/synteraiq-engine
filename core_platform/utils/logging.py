@@ -10,7 +10,7 @@ import traceback
 import json
 from contextvars import ContextVar
 from functools import wraps
-from typing import Any, Callable, Dict, Optional, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 from uuid import UUID, uuid4
 from datetime import datetime, timezone
 from enum import Enum
@@ -81,6 +81,36 @@ class RequestIdFilter(logging.Filter):
         return True
 
 
+def _normalize_structured_log_message(
+    msg: str,
+    args: tuple,
+    event: Optional[str],
+) -> Tuple[str, Optional[str]]:
+    """
+    Support both:
+    - stdlib-style: logger.info("hello %s", name)  →  %-format msg with args
+    - legacy StructuredLogger: logger.info("message", "event_name")  →  no %, second str is event
+    """
+    if not args:
+        return msg, event
+    if "%" in msg or "%(" in msg:
+        try:
+            return msg % args, event
+        except (TypeError, ValueError):
+            if len(args) == 1:
+                try:
+                    return msg % args[0], event
+                except (TypeError, ValueError):
+                    pass
+            return f"{msg} | args={args!r}", event
+    if len(args) == 1 and isinstance(args[0], str) and event is None:
+        return msg, args[0]
+    try:
+        return msg % args, event
+    except (TypeError, ValueError):
+        return f"{msg} | args={args!r}", event
+
+
 class StructuredLogger:
     """Enhanced logger with structured logging and context."""
 
@@ -120,30 +150,34 @@ class StructuredLogger:
         
         return extra
     
-    def debug(self, msg: str, event: Optional[str] = None, **kwargs):
-        """Debug level logging with context."""
+    def debug(self, msg: str, *args, event: Optional[str] = None, **kwargs):
+        """Debug level logging with context. Supports %-format args like stdlib logging."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        msg, event = _normalize_structured_log_message(msg, args, event)
         if event:
             extra['event'] = event
         self.logger.debug(msg, extra=extra, **kwargs)
     
-    def info(self, msg: str, event: Optional[str] = None, **kwargs):
-        """Info level logging with context."""
+    def info(self, msg: str, *args, event: Optional[str] = None, **kwargs):
+        """Info level logging with context. Supports %-format args like stdlib logging."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        msg, event = _normalize_structured_log_message(msg, args, event)
         if event:
             extra['event'] = event
         self.logger.info(msg, extra=extra, **kwargs)
     
-    def warning(self, msg: str, event: Optional[str] = None, **kwargs):
-        """Warning level logging with context."""
+    def warning(self, msg: str, *args, event: Optional[str] = None, **kwargs):
+        """Warning level logging with context. Supports %-format args like stdlib logging."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        msg, event = _normalize_structured_log_message(msg, args, event)
         if event:
             extra['event'] = event
         self.logger.warning(msg, extra=extra, **kwargs)
     
-    def error(self, msg: str, event: Optional[str] = None, exc_info: bool = True, **kwargs):
-        """Error level logging with context and traceback."""
+    def error(self, msg: str, *args, event: Optional[str] = None, exc_info: bool = True, **kwargs):
+        """Error level logging with context and traceback. Supports %-format args like stdlib logging."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        msg, event = _normalize_structured_log_message(msg, args, event)
         if event:
             extra['event'] = event
         
@@ -153,9 +187,10 @@ class StructuredLogger:
         
         self.logger.error(msg, exc_info=exc_info, extra=extra, **kwargs)
     
-    def critical(self, msg: str, event: Optional[str] = None, exc_info: bool = True, **kwargs):
-        """Critical level logging with context."""
+    def critical(self, msg: str, *args, event: Optional[str] = None, exc_info: bool = True, **kwargs):
+        """Critical level logging with context. Supports %-format args like stdlib logging."""
         extra = self._add_context(kwargs.pop('extra', {}))
+        msg, event = _normalize_structured_log_message(msg, args, event)
         if event:
             extra['event'] = event
         

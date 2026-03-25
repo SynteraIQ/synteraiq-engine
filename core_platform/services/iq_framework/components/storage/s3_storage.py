@@ -29,6 +29,7 @@ except ImportError:
     TransferConfig = None
 
 from .base_storage import BaseStorage, StorageResult
+from core_platform.knowledge_scope import knowledge_storage_scope_segment
 
 logger = logging.getLogger(__name__)
 
@@ -222,21 +223,14 @@ class S3Storage(BaseStorage):
     def generate_s3_key(
         self,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         service_type: Optional[str] = None
     ) -> str:
         """
-        Generate S3 key following the pattern: account_id/workspace_id/service_type/entity_id/filename
+        Generate S3 key: account_id/{workspace_id|account}/service_type/…/filename
 
-        Args:
-            filename: Original filename
-            workspace_id: Workspace ID
-            knowledge_item_id: Optional knowledge item ID
-            service_type: Optional service type (defaults to 'knowledge')
-
-        Returns:
-            Generated S3 key
+        When workspace_id is None, the second segment is \"account\" (account-level knowledge).
         """
         # Create safe filename with timestamp prefix
         safe_filename = self._sanitize_filename(filename)
@@ -245,16 +239,16 @@ class S3Storage(BaseStorage):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         timestamped_filename = f"{timestamp}_{safe_filename}"
 
-        # Generate key structure: account_id/workspace_id/service_type/entity_id/filename
         service = service_type or "knowledge"
+        scope = knowledge_storage_scope_segment(workspace_id)
 
-        return f"{self.account_id}/{workspace_id}/{service}/{timestamped_filename}"
+        return f"{self.account_id}/{scope}/{service}/{timestamped_filename}"
 
     async def store_file(
         self,
         file_content: bytes,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         metadata: Optional[Dict[str, Any]] = None,
         service_type: Optional[str] = None
@@ -265,7 +259,7 @@ class S3Storage(BaseStorage):
         Args:
             file_content: File content as bytes
             filename: Original filename
-            workspace_id: Workspace ID for organization
+            workspace_id: Workspace ID, or None for account-level knowledge
             knowledge_item_id: Optional knowledge item ID
             metadata: Optional file metadata
             service_type: Optional service type
@@ -324,9 +318,10 @@ class S3Storage(BaseStorage):
                     ascii_value = value.encode('ascii', 'ignore').decode('ascii')
                 return ascii_value or 'unknown'
 
+            scope_seg = knowledge_storage_scope_segment(workspace_id)
             # Prepare S3 metadata (all values must be ASCII)
             s3_metadata = {
-                'workspace-id': str(workspace_id),
+                'workspace-id': scope_seg,
                 'original-filename': sanitize_metadata_value(filename),
                 'file-hash': file_hash,
                 'uploaded-at': datetime.now(timezone.utc).isoformat(),
@@ -495,7 +490,7 @@ class S3Storage(BaseStorage):
                 metadata={
                     "bucket": self.bucket_name,
                     "s3_key": s3_key,
-                    "workspace_id": str(workspace_id),
+                    "workspace_id": scope_seg,
                     "knowledge_item_id": str(knowledge_item_id) if knowledge_item_id else None,
                     "original_filename": filename,
                     "content_type": content_type,
@@ -524,14 +519,14 @@ class S3Storage(BaseStorage):
     async def retrieve_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Retrieve a file from S3.
 
         Args:
             file_path: S3 key of the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control, or None for account-level prefix
 
         Returns:
             StorageResult with file content
@@ -539,8 +534,8 @@ class S3Storage(BaseStorage):
         start_time = datetime.now(timezone.utc)
 
         try:
-            # Validate that the file path belongs to the workspace
-            expected_prefix = f"{self.account_id}/{workspace_id}/"
+            scope = knowledge_storage_scope_segment(workspace_id)
+            expected_prefix = f"{self.account_id}/{scope}/"
             if not file_path.startswith(expected_prefix):
                 return StorageResult(
                     success=False,
@@ -601,14 +596,14 @@ class S3Storage(BaseStorage):
     async def delete_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Delete a file from S3.
 
         Args:
             file_path: S3 key of the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control, or None for account-level prefix
 
         Returns:
             StorageResult with deletion status
@@ -616,8 +611,8 @@ class S3Storage(BaseStorage):
         start_time = datetime.now(timezone.utc)
 
         try:
-            # Validate that the file path belongs to the workspace
-            expected_prefix = f"{self.account_id}/{workspace_id}/"
+            scope = knowledge_storage_scope_segment(workspace_id)
+            expected_prefix = f"{self.account_id}/{scope}/"
             if not file_path.startswith(expected_prefix):
                 return StorageResult(
                     success=False,
@@ -659,7 +654,7 @@ class S3Storage(BaseStorage):
 
     async def list_files(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         prefix: Optional[str] = None
     ) -> StorageResult:
@@ -667,7 +662,7 @@ class S3Storage(BaseStorage):
         List files in S3.
 
         Args:
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control, or None for account-level prefix
             knowledge_item_id: Optional knowledge item ID filter
             prefix: Optional path prefix filter
 
@@ -677,11 +672,12 @@ class S3Storage(BaseStorage):
         start_time = datetime.now(timezone.utc)
 
         try:
+            scope = knowledge_storage_scope_segment(workspace_id)
             # Build S3 prefix for listing
             if knowledge_item_id:
-                list_prefix = f"{self.account_id}/{workspace_id}/knowledge/{knowledge_item_id}/"
+                list_prefix = f"{self.account_id}/{scope}/knowledge/{knowledge_item_id}/"
             else:
-                list_prefix = f"{self.account_id}/{workspace_id}/"
+                list_prefix = f"{self.account_id}/{scope}/"
 
             # Add custom prefix if provided
             if prefix:

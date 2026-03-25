@@ -9,14 +9,13 @@ Phase 1 endpoints:
 from typing import Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
-from api_gateway.dependencies.auth import get_current_user
-from api_gateway.dependencies.workspace import get_current_workspace
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.workspace import get_current_workspace_optional
 from api_gateway.contracts.v1.knowledge.search import (
     SearchRequest, SearchResponse,
     QueryRequest, QueryResponse
 )
 from api_gateway.middleware.rate_limit import limiter
-from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 
 router = APIRouter(prefix="/search", tags=["KnowledgeIQ Search"])
@@ -33,8 +32,8 @@ async def search_knowledge(
     sort_by: str = Query("relevance", description="Sort field"),
     sort_order: str = Query("desc", description="Sort order"),
     include_content: bool = Query(False, description="Include content snippets"),
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> SearchResponse:
     """
     Search knowledge items using hybrid search.
@@ -123,8 +122,8 @@ async def search_knowledge(
 async def search_knowledge_advanced(
     request: Request,
     request_data: SearchRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> SearchResponse:
     """
     Advanced search with complex filters and options.
@@ -148,8 +147,8 @@ async def search_knowledge_advanced(
 async def query_knowledge(
     request: Request,
     request_data: QueryRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> QueryResponse:
     """
     Query knowledge using RAG (Retrieval-Augmented Generation).
@@ -248,8 +247,8 @@ async def get_search_suggestions(
     request: Request,
     q: str = Query(..., min_length=1, max_length=100, description="Partial query"),
     limit: int = Query(10, ge=1, le=20, description="Number of suggestions"),
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> dict:
     """
     Get search suggestions for autocomplete.
@@ -268,8 +267,8 @@ async def get_search_suggestions(
 
 @router.get("/filters")
 async def get_search_filters(
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> dict:
     """
     Get available search filters.

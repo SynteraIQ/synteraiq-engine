@@ -10,15 +10,15 @@ Phase 1 endpoints:
 from typing import Optional
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Request
-from api_gateway.dependencies.auth import get_current_user
-from api_gateway.dependencies.workspace import get_current_workspace
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.workspace import get_current_workspace_optional
+from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.v1.knowledge.review import (
     ReviewSubmitRequest, ReviewSubmitResponse,
     ReviewResponse, ReviewListResponse,
     ReviewStatsResponse
 )
 from api_gateway.middleware.rate_limit import limiter
-from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 
 router = APIRouter(prefix="/reviews", tags=["KnowledgeIQ Reviews"])
@@ -30,8 +30,9 @@ async def submit_review(
     request: Request,
     doc_id: UUID,
     request_data: ReviewSubmitRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
+    session = Depends(get_async_session),
 ) -> ReviewSubmitResponse:
     """
     Submit a review for a knowledge item.
@@ -107,7 +108,13 @@ async def submit_review(
     try:
         # Create KnowledgeIQ service
         from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
-        knowledge_iq = KnowledgeIQ()
+        knowledge_iq = KnowledgeIQ(
+            session=session,
+            current_user_id=current_user.id,
+            request_id=request.headers.get("x-request-id", "unknown"),
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
+        )
 
         # Submit review using KnowledgeIQ
         result = await knowledge_iq.submit_review(
@@ -145,8 +152,8 @@ async def get_document_reviews(
     doc_id: UUID,
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> ReviewListResponse:
     """
     Get reviews for a specific document.
@@ -168,8 +175,8 @@ async def get_document_reviews(
 @router.get("/review/{review_id}", response_model=ReviewResponse)
 async def get_review(
     review_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> ReviewResponse:
     """
     Get specific review details.
@@ -194,8 +201,8 @@ async def list_reviews(
     status_filter: Optional[str] = Query(None, description="Filter by review status"),
     decision_filter: Optional[str] = Query(None, description="Filter by review decision"),
     reviewer_id: Optional[UUID] = Query(None, description="Filter by reviewer"),
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> ReviewListResponse:
     """
     List reviews in workspace.
@@ -215,8 +222,8 @@ async def list_reviews(
 
 @router.get("/stats", response_model=ReviewStatsResponse)
 async def get_review_statistics(
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> ReviewStatsResponse:
     """
     Get review statistics for workspace.
@@ -239,8 +246,8 @@ async def get_review_statistics(
 async def get_pending_reviews(
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Page size"),
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace)
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional)
 ) -> ReviewListResponse:
     """
     Get pending reviews for current user.

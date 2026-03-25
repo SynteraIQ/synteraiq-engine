@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 import logging
 import os
 
+from core_platform.knowledge_scope import knowledge_storage_scope_segment
+
 logger = logging.getLogger(__name__)
 
 class StorageResult:
@@ -103,7 +105,7 @@ class BaseStorage(ABC):
         self,
         file_content: bytes,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         metadata: Optional[Dict[str, Any]] = None
     ) -> StorageResult:
@@ -113,7 +115,7 @@ class BaseStorage(ABC):
         Args:
             file_content: File content as bytes
             filename: Original filename
-            workspace_id: Workspace ID for organization
+            workspace_id: Workspace ID for organization, or None for account-level
             knowledge_item_id: Optional knowledge item ID
             metadata: Optional file metadata
             
@@ -126,14 +128,14 @@ class BaseStorage(ABC):
     async def retrieve_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Retrieve a file.
         
         Args:
             file_path: Path to the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control, or None for account-level prefix
             
         Returns:
             StorageResult with file content
@@ -144,14 +146,14 @@ class BaseStorage(ABC):
     async def delete_file(
         self,
         file_path: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID]
     ) -> StorageResult:
         """
         Delete a file.
         
         Args:
             file_path: Path to the file
-            workspace_id: Workspace ID for access control
+            workspace_id: Workspace ID for access control, or None for account-level prefix
             
         Returns:
             StorageResult with deletion status
@@ -161,7 +163,7 @@ class BaseStorage(ABC):
     @abstractmethod
     async def list_files(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         prefix: Optional[str] = None
     ) -> StorageResult:
@@ -213,7 +215,7 @@ class BaseStorage(ABC):
     def generate_s3_key(
         self,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         service_type: Optional[str] = None
     ) -> str:
@@ -223,7 +225,7 @@ class BaseStorage(ABC):
     def generate_file_path(
         self,
         filename: str,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID],
         knowledge_item_id: Optional[UUID] = None,
         service_type: Optional[str] = None
     ) -> str:
@@ -232,7 +234,7 @@ class BaseStorage(ABC):
         
         Args:
             filename: Original filename
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID, or None for account-level segment
             knowledge_item_id: Optional knowledge item ID
             service_type: Optional service type (e.g., 'knowledge', 'finance', 'workflow')
             
@@ -247,18 +249,19 @@ class BaseStorage(ABC):
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         timestamped_filename = f"{timestamp}_{safe_filename}"
         
-        # Generate path structure: service_type/workspace_id/entity_id/filename
+        scope = knowledge_storage_scope_segment(workspace_id)
+        # Generate path structure: service_type/{workspace|account}/entity_id/filename
         if service_type:
             if knowledge_item_id:
-                return f"{service_type}/{workspace_id}/{knowledge_item_id}/{timestamped_filename}"
+                return f"{service_type}/{scope}/{knowledge_item_id}/{timestamped_filename}"
             else:
-                return f"{service_type}/{workspace_id}/{timestamped_filename}"
+                return f"{service_type}/{scope}/{timestamped_filename}"
         else:
             # Default to knowledge service
             if knowledge_item_id:
-                return f"knowledge/{workspace_id}/{knowledge_item_id}/{timestamped_filename}"
+                return f"knowledge/{scope}/{knowledge_item_id}/{timestamped_filename}"
             else:
-                return f"knowledge/{workspace_id}/temp/{timestamped_filename}"
+                return f"knowledge/{scope}/temp/{timestamped_filename}"
     
     def _sanitize_filename(self, filename: str) -> str:
         """Sanitize filename for safe storage."""

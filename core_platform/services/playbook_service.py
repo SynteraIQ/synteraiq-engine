@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core_platform.config import settings
 from core_platform.entities.playbook import Playbook
 from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
@@ -17,6 +18,15 @@ from core_platform.services.audit import audit_event
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _is_knowledge_assistant_playbook(playbook: Playbook) -> bool:
+    """Native Knowledge / KnowledgeIQ assistant (slug or code)."""
+    slug = (playbook.slug or "").lower()
+    code = (playbook.code or "").lower()
+    if slug == "knowledge":
+        return True
+    return code in ("knowledge-iq", "knowledge_iq", "knowledgeiq")
 
 
 class PlaybookService:
@@ -60,6 +70,9 @@ class PlaybookService:
                 is_custom=is_custom
             )
 
+            if not settings.SHOW_KNOWLEDGE_ASSISTANT:
+                playbooks = [p for p in playbooks if not _is_knowledge_assistant_playbook(p)]
+
             return ServiceResult.success_result(
                 message=f"Retrieved {len(playbooks)} playbooks",
                 data=playbooks
@@ -90,6 +103,14 @@ class PlaybookService:
             playbook = await self._repo.get_by_id(playbook_id, account_id)
 
             if not playbook:
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
+                    message="Playbook not found",
+                    data=None
+                )
+
+            if not settings.SHOW_KNOWLEDGE_ASSISTANT and _is_knowledge_assistant_playbook(playbook):
                 return ServiceResult(
                     success=False,
                     status=ServiceResultStatus.NOT_FOUND,
@@ -134,6 +155,14 @@ class PlaybookService:
                     data=None
                 )
 
+            if not settings.SHOW_KNOWLEDGE_ASSISTANT and _is_knowledge_assistant_playbook(playbook):
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
+                    message=f"Playbook with code '{code}' not found",
+                    data=None
+                )
+
             return ServiceResult.success_result(
                 message="Playbook retrieved successfully",
                 data=playbook
@@ -168,6 +197,15 @@ class PlaybookService:
             playbook = await self._repo.get_by_slug(slug, account_id, workspace_id)
 
             if not playbook:
+                workspace_context = f" in workspace {workspace_id}" if workspace_id else " (account-level)"
+                return ServiceResult(
+                    success=False,
+                    status=ServiceResultStatus.NOT_FOUND,
+                    message=f"Playbook with slug '{slug}' not found{workspace_context}",
+                    data=None
+                )
+
+            if not settings.SHOW_KNOWLEDGE_ASSISTANT and _is_knowledge_assistant_playbook(playbook):
                 workspace_context = f" in workspace {workspace_id}" if workspace_id else " (account-level)"
                 return ServiceResult(
                     success=False,
@@ -602,7 +640,15 @@ class PlaybookService:
                 "version": "1.0.0",
                 "description": "AI-powered capital expenditure proposal management with intelligent approvals, cross-utilization, and budget tracking",
                 "manifest": self._get_capex_manifest()
-            }
+            },
+            {
+                "code": "knowledge-iq",
+                "name": "AI Governed Knowledge",
+                "domain": "knowledge",
+                "version": "1.0.0",
+                "description": "AI-governed knowledge base: document ingestion, semantic Q&A, and citations",
+                "manifest": self._get_knowledge_manifest()
+            },
         ]
 
     def _get_capex_manifest(self) -> Dict[str, Any]:
@@ -772,4 +818,41 @@ class PlaybookService:
                 "approval_matrix": True,
                 "budget_tracking": True
             }
+        }
+
+    def _get_knowledge_manifest(self) -> Dict[str, Any]:
+        """Native KnowledgeIQ / KnowledgeHub manifest (UI lives at /{account}/knowledge)."""
+        return {
+            "navigation": {
+                "route_base": "knowledge",
+                "icon": "book-open",
+                "slug": "knowledge",
+                "color": "#0EA5E9",
+                "tabs": [
+                    {"id": "insights", "label": "AI Insights", "route": ""},
+                    {"id": "upload", "label": "Upload", "route": "upload"},
+                    {"id": "ask", "label": "Ask", "route": "ask-v2"},
+                ],
+            },
+            "workflows": [],
+            "business_roles": [],
+            "entities": ["knowledge_item", "kb_chunk", "kb_blob", "kb_review"],
+            "agents": [
+                {
+                    "id": "knowledge_assistant",
+                    "name": "Knowledge Assistant",
+                    "model": "gpt-4",
+                    "purpose": "Help users upload, govern, and query organizational knowledge",
+                    "capabilities": [
+                        "document_ingestion",
+                        "semantic_qa",
+                        "source_citations",
+                    ],
+                }
+            ],
+            "features": {
+                "document_upload": True,
+                "ask_iq": True,
+                "review_workflow": True,
+            },
         }

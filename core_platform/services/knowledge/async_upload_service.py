@@ -20,10 +20,17 @@ logger = logging.getLogger(__name__)
 class AsyncUploadService:
     """Service for handling asynchronous file uploads and ingestion."""
     
-    def __init__(self, session, current_user_id: UUID, workspace_id: UUID):
+    def __init__(
+        self,
+        session,
+        current_user_id: UUID,
+        workspace_id: Optional[UUID],
+        account_id: UUID,
+    ):
         self.session = session
         self.current_user_id = current_user_id
         self.workspace_id = workspace_id
+        self.account_id = account_id
         self.knowledge_item_repo = KnowledgeItemRepository(session)
     
     async def async_upload_to_s3(
@@ -59,7 +66,8 @@ class AsyncUploadService:
                     session=async_session,
                     current_user_id=self.current_user_id,
                     request_id=f"async_upload_{doc_id}",
-                    workspace_id=self.workspace_id
+                    workspace_id=self.workspace_id,
+                    account_id=self.account_id,
                 )
                 
                 storage = await knowledge_iq._get_storage_instance()
@@ -167,6 +175,7 @@ class AsyncUploadService:
             context = IQContext(
                 user_id=self.current_user_id,
                 workspace_id=self.workspace_id,
+                account_id=self.account_id,
                 request_id=f"async_ingestion_{doc_id}",
                 session_id=str(doc_id),
                 session=async_session

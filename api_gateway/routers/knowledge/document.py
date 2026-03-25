@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
-from api_gateway.dependencies.workspace import get_current_workspace, get_current_workspace_optional
+from api_gateway.dependencies.workspace import get_current_workspace_optional
 from core_platform.db.async_session import get_async_session
 from api_gateway.contracts.v1.knowledge.document import (
     DocumentUploadInitRequest, DocumentUploadInitResponse,
@@ -60,8 +60,8 @@ async def upload_document(
     # File upload - frontend sends as 'file'
     file: UploadFile = File(...),
     # Authorization and dependencies
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -191,7 +191,8 @@ async def upload_document(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Validate department_id if provided
@@ -200,7 +201,7 @@ async def upload_document(
 
             department_service = DepartmentService(session)
             dept_result = await department_service.find_by_account(
-                account_id=current_workspace.account_id,
+                account_id=current_user.account_id,
                 department_id=department_id
             )
 
@@ -220,7 +221,7 @@ async def upload_document(
             "filename": final_filename,
             "content_type": final_content_type,
             "size_bytes": len(file_content),
-            "workspace_id": str(current_workspace.id),
+            "workspace_id": str(current_workspace.id) if current_workspace else None,
             "created_by": str(current_user.id),
             "tags": request_data.get("tags", []),
             "attributes": request_data.get("attributes", {})
@@ -237,7 +238,7 @@ async def upload_document(
         from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
 
         knowledge_item_data = {
-            "workspace_id": current_workspace.id,
+            "workspace_id": current_workspace.id if current_workspace else None,
             "type": KnowledgeItemType.DOCUMENT,
             "title": document_metadata.get("title", final_filename),
             "summary": document_metadata.get("summary", ""),
@@ -267,7 +268,7 @@ async def upload_document(
         # Generate S3 key for the file (use final filename for converted files)
         s3_key = storage.generate_s3_key(
             filename=final_filename or "",
-            workspace_id=current_workspace.id,
+            workspace_id=current_workspace.id if current_workspace else None,
             knowledge_item_id=knowledge_item.id,
             service_type="knowledge"
         )
@@ -279,7 +280,8 @@ async def upload_document(
         async_upload_service = AsyncUploadService(
             session=session,
             current_user_id=current_user.id,
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Update metadata with correct filename for upload service
@@ -331,8 +333,8 @@ async def upload_document(
 async def get_document_status(
     request: Request,
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -373,23 +375,22 @@ async def get_document_status(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
-        # Get document by ID
-        knowledge_item = await knowledge_iq.knowledge_item_repo.get_by_id(doc_id)
+        access = await knowledge_iq.get_document(doc_id)
+        if not access.success or not access.data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=access.message or "Document not found"
+            )
 
+        knowledge_item = await knowledge_iq.knowledge_item_repo.get_by_id(doc_id)
         if not knowledge_item:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document not found"
-            )
-
-        # Check permissions
-        if knowledge_item.workspace_id != current_workspace.id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this document"
             )
 
         # Determine progress percentage based on status
@@ -450,7 +451,7 @@ async def get_document_status(
 async def get_document(
     doc_id: UUID,
     current_user: CurrentUser = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> DocumentResponse:
     """
@@ -463,19 +464,13 @@ async def get_document(
     logger.info(f"User workspace: {current_workspace.id if current_workspace else 'None'}")
 
     try:
-        # Create KnowledgeIQ service - use workspace_id from current_user
-        workspace_id = current_user.workspace_id or (current_workspace.id if current_workspace else None)
-        if not workspace_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="No workspace found for user"
-            )
-
+        workspace_id = current_workspace.id if current_workspace else None
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",  # No request object available
-            workspace_id=workspace_id
+            workspace_id=workspace_id,
+            account_id=current_user.account_id,
         )
 
         # Get full document information
@@ -525,8 +520,8 @@ async def start_document_ingestion(
     request: Request,
     doc_id: UUID,
     request_data: DocumentIngestRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> DocumentIngestResponse:
     """
@@ -569,7 +564,8 @@ async def start_document_ingestion(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Start ingestion using KnowledgeIQ
@@ -616,7 +612,7 @@ class DocumentListRequest(BaseModel):
 @router.post("/list", response_model=DocumentListResponse)
 async def list_documents(
     request_data: DocumentListRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
     current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> DocumentListResponse:
@@ -630,7 +626,8 @@ async def list_documents(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",
-            workspace_id=workspace_id
+            workspace_id=workspace_id,
+            account_id=current_user.account_id,
         )
 
         # Get documents using KnowledgeIQ with topics filter and search
@@ -666,7 +663,7 @@ async def serve_document_file(
     doc_id: UUID,
     format: Optional[str] = None,  # Add format parameter
     current_user: CurrentUser = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -715,14 +712,18 @@ async def serve_document_file(
         import logging
 
         logger = logging.getLogger(__name__)
-        logger.info(f"serve_document_file called: doc_id={doc_id}, user={current_user.id}, workspace={current_workspace.id}")
+        logger.info(
+            f"serve_document_file called: doc_id={doc_id}, user={current_user.id}, "
+            f"workspace={current_workspace.id if current_workspace else None}"
+        )
 
         # Create KnowledgeIQ service
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
             request_id="unknown",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         logger.info(f"Calling knowledge_iq.get_document_file for doc_id={doc_id}")
@@ -974,8 +975,8 @@ async def serve_document_file(
 async def delete_document(
     request: Request,
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -991,7 +992,8 @@ async def delete_document(
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Delete document
@@ -1032,8 +1034,8 @@ async def delete_document(
 @limiter.limit("2 per minute")  # Very restrictive for bulk delete
 async def delete_all_documents(
     request: Request,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ):
     """
@@ -1051,7 +1053,8 @@ async def delete_all_documents(
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Delete all documents
@@ -1086,8 +1089,8 @@ async def delete_all_documents(
 async def get_document_faqs(
     request: Request,
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GetFAQsResponse:
     """
@@ -1108,7 +1111,8 @@ async def get_document_faqs(
             session=session,
             current_user_id=current_user.id,
             request_id=f"get_faqs_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Get document FAQs
@@ -1149,8 +1153,8 @@ async def update_document_faqs(
     request: Request,
     doc_id: UUID,
     update_request: UpdateFAQsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> UpdateFAQsResponse:
     """
@@ -1172,7 +1176,8 @@ async def update_document_faqs(
             session=session,
             current_user_id=current_user.id,
             request_id=f"update_faqs_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Update document FAQs
@@ -1213,8 +1218,8 @@ async def delete_document_faq(
     request: Request,
     doc_id: UUID,
     faq_index: int,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> DeleteFAQResponse:
     """
@@ -1236,7 +1241,8 @@ async def delete_document_faq(
             session=session,
             current_user_id=current_user.id,
             request_id=f"delete_faq_{doc_id}_{faq_index}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Delete the specific FAQ
@@ -1277,8 +1283,8 @@ async def generate_document_faqs(
     request: Request,
     doc_id: UUID,
     generate_request: GenerateFAQsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GenerateFAQsResponse:
     """
@@ -1300,7 +1306,8 @@ async def generate_document_faqs(
             session=session,
             current_user_id=current_user.id,
             request_id=f"generate_faqs_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Generate FAQs for the document
@@ -1342,8 +1349,8 @@ async def generate_document_faqs(
 async def get_document_tags(
     request: Request,
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GetTagsResponse:
     """Get all tags for a document."""
@@ -1352,7 +1359,8 @@ async def get_document_tags(
             session=session,
             current_user_id=current_user.id,
             request_id=f"get_tags_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.get_document_tags(doc_id)
@@ -1391,8 +1399,8 @@ async def add_document_tag(
     request: Request,
     doc_id: UUID,
     add_request: AddTagRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> AddTagResponse:
     """Add a tag to a document."""
@@ -1401,7 +1409,8 @@ async def add_document_tag(
             session=session,
             current_user_id=current_user.id,
             request_id=f"add_tag_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.add_document_tag(doc_id, add_request.tag)
@@ -1441,8 +1450,8 @@ async def remove_document_tag(
     request: Request,
     doc_id: UUID,
     tag_index: int,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> RemoveTagResponse:
     """Remove a tag from a document by index."""
@@ -1451,7 +1460,8 @@ async def remove_document_tag(
             session=session,
             current_user_id=current_user.id,
             request_id=f"remove_tag_{doc_id}_{tag_index}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.remove_document_tag(doc_id, tag_index)
@@ -1491,8 +1501,8 @@ async def update_document_tags(
     request: Request,
     doc_id: UUID,
     update_request: UpdateTagsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> UpdateTagsResponse:
     """Update all tags for a document."""
@@ -1501,7 +1511,8 @@ async def update_document_tags(
             session=session,
             current_user_id=current_user.id,
             request_id=f"update_tags_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.update_document_tags(doc_id, update_request.tags)
@@ -1540,8 +1551,8 @@ async def update_document_tags(
 async def get_document_topics(
     request: Request,
     doc_id: UUID,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GetTopicsResponse:
     """Get all topics for a document."""
@@ -1550,7 +1561,8 @@ async def get_document_topics(
             session=session,
             current_user_id=current_user.id,
             request_id=f"get_topics_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.get_document_topics(doc_id)
@@ -1589,8 +1601,8 @@ async def add_document_topic(
     request: Request,
     doc_id: UUID,
     add_request: AddTopicRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> AddTopicResponse:
     """Add a topic to a document."""
@@ -1599,7 +1611,8 @@ async def add_document_topic(
             session=session,
             current_user_id=current_user.id,
             request_id=f"add_topic_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.add_document_topic(doc_id, add_request.topic)
@@ -1639,8 +1652,8 @@ async def remove_document_topic(
     request: Request,
     doc_id: UUID,
     topic_index: int,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> RemoveTopicResponse:
     """Remove a topic from a document by index."""
@@ -1649,7 +1662,8 @@ async def remove_document_topic(
             session=session,
             current_user_id=current_user.id,
             request_id=f"remove_topic_{doc_id}_{topic_index}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.remove_document_topic(doc_id, topic_index)
@@ -1689,8 +1703,8 @@ async def update_document_topics(
     request: Request,
     doc_id: UUID,
     update_request: UpdateTopicsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> UpdateTopicsResponse:
     """Update all topics for a document."""
@@ -1699,7 +1713,8 @@ async def update_document_topics(
             session=session,
             current_user_id=current_user.id,
             request_id=f"update_topics_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.update_document_topics(doc_id, update_request.topics)
@@ -1738,7 +1753,7 @@ async def update_document_topics(
 async def get_all_tags(
     request: Request,
     filter_request: GlobalTagsRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: CurrentUser = Depends(get_current_user),
     current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GlobalTagsResponse:
@@ -1749,7 +1764,8 @@ async def get_all_tags(
             session=session,
             current_user_id=current_user.id,
             request_id=f"get_all_tags_{workspace_id or 'account'}",
-            workspace_id=workspace_id
+            workspace_id=workspace_id,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.get_all_tags(
@@ -1784,8 +1800,8 @@ async def get_all_tags(
 async def get_all_topics(
     request: Request,
     filter_request: GlobalTopicsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GlobalTopicsResponse:
     """Get all unique topics across user's documents with optional filtering."""
@@ -1793,8 +1809,9 @@ async def get_all_topics(
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            request_id=f"get_all_topics_{current_workspace.id}",
-            workspace_id=current_workspace.id
+            request_id=f"get_all_topics_{current_workspace.id if current_workspace else 'account'}",
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.get_all_topics(
@@ -1829,8 +1846,8 @@ async def get_all_topics(
 async def get_all_faqs(
     request: Request,
     filter_request: GlobalFAQsRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> GlobalFAQsResponse:
     """Get all unique FAQs across user's documents with optional filtering."""
@@ -1838,8 +1855,9 @@ async def get_all_faqs(
         knowledge_iq = KnowledgeIQ(
             session=session,
             current_user_id=current_user.id,
-            request_id=f"get_all_faqs_{current_workspace.id}",
-            workspace_id=current_workspace.id
+            request_id=f"get_all_faqs_{current_workspace.id if current_workspace else 'account'}",
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         result = await knowledge_iq.get_all_faqs(
@@ -1876,8 +1894,8 @@ async def update_document(
     request: Request,
     doc_id: UUID,
     update_request: DocumentUpdateRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session: AsyncSession = Depends(get_async_session)
 ) -> DocumentResponse:
     """
@@ -1893,7 +1911,8 @@ async def update_document(
             session=session,
             current_user_id=current_user.id,
             request_id=f"update_document_{doc_id}",
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
 
         # Call the update_document method (to be implemented in KnowledgeIQ service)

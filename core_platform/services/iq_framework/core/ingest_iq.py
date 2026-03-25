@@ -136,7 +136,12 @@ class IngestIQ(BaseIQService):
             from core_platform.entities.enums import ContentBlobKind
             
             # Get storage instance and retrieve file content
-            storage = StorageFactory.create_storage("s3", {"workspace_id": context.workspace_id})
+            s3_cfg: Dict[str, Any] = {}
+            if context.account_id:
+                s3_cfg["account_id"] = str(context.account_id)
+            if context.workspace_id:
+                s3_cfg["workspace_id"] = context.workspace_id
+            storage = StorageFactory.create_storage("s3", s3_cfg)
             if not storage:
                 return IQResult.error_result("Failed to create storage instance")
             
@@ -149,10 +154,8 @@ class IngestIQ(BaseIQService):
                 return IQResult.error_result(f"Invalid S3 URI format: {input_data.source_uri}")
             
             s3_key = parts[1]
-            if not context.workspace_id:
-                return IQResult.error_result("Workspace ID is required for file retrieval")
             
-            # Retrieve file from S3
+            # Retrieve file from S3 (account-level uses path segment "account")
             storage_result = await storage.retrieve_file(s3_key, context.workspace_id)
             if not storage_result.success:
                 return IQResult.error_result(f"Failed to retrieve file from S3: {storage_result.error}")
@@ -162,13 +165,23 @@ class IngestIQ(BaseIQService):
             if not file_content:
                 return IQResult.error_result("Storage result does not contain file content")
             
-            # Create ContentBlob object
+            # Document id (async pipeline sets IQContext.session_id to doc UUID string)
+            if not context.session_id:
+                return IQResult.error_result("session_id (document id) is required for parsing")
+            try:
+                doc_id_ctx = UUID(context.session_id)
+            except ValueError:
+                return IQResult.error_result("Invalid session_id for document context")
+            
+            # ContentBlob is persisted metadata; parsers read in-memory bytes from .content_data
+            # (not a SQLAlchemy column — set after construction).
             content_blob = ContentBlob(
-                kind=ContentBlobKind.RAW,
+                knowledge_item_id=doc_id_ctx,
+                kind=ContentBlobKind.RAW.value,
                 mime_type=input_data.content_type,
                 bytes_size=len(file_content),
-                content_data=file_content
             )
+            content_blob.content_data = file_content
             
             # Determine parser type based on content type
             parser_type = self._get_parser_type(input_data.content_type)
@@ -244,7 +257,7 @@ class IngestIQ(BaseIQService):
             # Create a minimal knowledge item with the real ID for chunking
             knowledge_item = KnowledgeItem(
                 id=doc_id,
-                workspace_id=context.workspace_id or UUID("00000000-0000-0000-0000-000000000000"),
+                workspace_id=context.workspace_id,
                 title="Document",  # Will be updated later
                 type="document"
             )

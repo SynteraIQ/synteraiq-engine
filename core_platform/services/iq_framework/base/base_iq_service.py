@@ -179,6 +179,7 @@ class BaseIQService(BaseService, ABC):
         self, 
         user_id: Optional[UUID] = None,
         workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
         session_id: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None
@@ -189,6 +190,7 @@ class BaseIQService(BaseService, ABC):
         Args:
             user_id: User ID (defaults to current user)
             workspace_id: Workspace ID
+            account_id: Account ID (account-scoped knowledge when workspace is None)
             request_id: Request ID (defaults to current request)
             session_id: Session ID (defaults to current session)
             metadata: Additional metadata
@@ -199,6 +201,7 @@ class BaseIQService(BaseService, ABC):
         return IQContext(
             user_id=user_id or self.current_user_id,
             workspace_id=workspace_id,
+            account_id=account_id,
             request_id=request_id or self.request_id,
             session_id=session_id or self.session_id,
             metadata=metadata

@@ -11,9 +11,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, joinedload
 
 from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.core.memberships import AccountMembership
 from core_platform.entities.enums import KnowledgeItemType, KnowledgeItemStatus, KnowledgeItemSource
 from core_platform.repositories.base_repository import BaseRepository
 from core_platform.utils.search import build_tokenized_search
+
+
+def knowledge_item_workspace_or_account_scope(
+    workspace_id: Optional[UUID],
+    account_id: Optional[UUID],
+):
+    """
+    Scope knowledge items to one workspace, or to an entire account (all workspaces
+    plus account-level rows with workspace_id NULL owned by account members).
+    """
+    if workspace_id is not None:
+        return KnowledgeItem.workspace_id == workspace_id
+    if account_id is None:
+        raise ValueError("account_id is required when workspace_id is None")
+    ws_subq = select(Workspace.id).where(Workspace.account_id == account_id)
+    owners_subq = select(AccountMembership.user_id).where(
+        and_(
+            AccountMembership.account_id == account_id,
+            AccountMembership.deleted_at.is_(None),
+        )
+    )
+    return or_(
+        KnowledgeItem.workspace_id.in_(ws_subq),
+        and_(KnowledgeItem.workspace_id.is_(None), KnowledgeItem.owner_id.in_(owners_subq)),
+    )
+
 
 class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     """Repository for knowledge item data operations"""
@@ -55,7 +83,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def get_by_workspace(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         status_filter: Optional[KnowledgeItemStatus] = None,
         type_filter: Optional[KnowledgeItemType] = None,
         source_filter: Optional[KnowledgeItemSource] = None,
@@ -70,7 +99,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Get knowledge items by workspace with filters and optional search.
 
         Args:
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (if set, limits to that workspace)
+            account_id: Account ID (required when workspace_id is None — all workspaces in account)
             status_filter: Optional status filter
             type_filter: Optional type filter
             source_filter: Optional source filter
@@ -84,9 +114,10 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Returns:
             List of knowledge items
         """
+        scope = knowledge_item_workspace_or_account_scope(workspace_id, account_id)
         stmt = select(KnowledgeItem).where(
             and_(
-                KnowledgeItem.workspace_id == workspace_id,
+                scope,
                 KnowledgeItem.deleted_at.is_(None)
             )
         )
@@ -146,8 +177,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def search_by_content(
         self,
-        workspace_id: UUID,
         search_term: str,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         status_filter: Optional[KnowledgeItemStatus] = None,
         type_filter: Optional[KnowledgeItemType] = None,
         limit: int = 50,
@@ -157,8 +189,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Search knowledge items by title, summary, or tags.
         
         Args:
-            workspace_id: Workspace ID
             search_term: Search term
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when listing across the account
             status_filter: Optional status filter
             type_filter: Optional type filter
             limit: Maximum results
@@ -174,8 +207,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
             match_all=True
         )
 
+        scope = knowledge_item_workspace_or_account_scope(workspace_id, account_id)
         base_conditions = [
-            KnowledgeItem.workspace_id == workspace_id,
+            scope,
             KnowledgeItem.deleted_at.is_(None)
         ]
         if search_filter is not None:
@@ -239,8 +273,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def get_by_attributes(
         self,
-        workspace_id: UUID,
         attributes: Dict[str, Any],
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         limit: int = 50,
         offset: int = 0
     ) -> List[KnowledgeItem]:
@@ -248,17 +283,19 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Get knowledge items by JSONB attributes.
         
         Args:
-            workspace_id: Workspace ID
             attributes: Dictionary of attribute filters
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when listing across the account
             limit: Maximum results
             offset: Result offset
             
         Returns:
             List of matching knowledge items
         """
+        scope = knowledge_item_workspace_or_account_scope(workspace_id, account_id)
         stmt = select(KnowledgeItem).where(
             and_(
-                KnowledgeItem.workspace_id == workspace_id,
+                scope,
                 KnowledgeItem.deleted_at.is_(None)
             )
         )
@@ -277,8 +314,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def get_by_status(
         self,
-        workspace_id: UUID,
         status: KnowledgeItemStatus,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[KnowledgeItem]:
@@ -286,8 +324,9 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Get knowledge items by status.
         
         Args:
-            workspace_id: Workspace ID
             status: Status to filter by
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when listing across the account
             limit: Maximum results
             offset: Result offset
             
@@ -296,6 +335,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         """
         return await self.get_by_workspace(
             workspace_id=workspace_id,
+            account_id=account_id,
             status_filter=status,
             limit=limit,
             offset=offset
@@ -303,14 +343,16 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def get_ready_for_processing(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         limit: int = 10
     ) -> List[KnowledgeItem]:
         """
         Get knowledge items ready for processing (parsed status).
         
         Args:
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when listing across the account
             limit: Maximum results
             
         Returns:
@@ -318,13 +360,15 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         """
         return await self.get_by_status(
             workspace_id=workspace_id,
+            account_id=account_id,
             status=KnowledgeItemStatus.PARSED,
             limit=limit
         )
     
     async def get_published_items(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         limit: int = 100,
         offset: int = 0
     ) -> List[KnowledgeItem]:
@@ -332,7 +376,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Get published knowledge items.
         
         Args:
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when listing across the account
             limit: Maximum results
             offset: Result offset
             
@@ -341,6 +386,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         """
         return await self.get_by_status(
             workspace_id=workspace_id,
+            account_id=account_id,
             status=KnowledgeItemStatus.PUBLISHED,
             limit=limit,
             offset=offset
@@ -487,7 +533,8 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def count_by_workspace(
         self,
-        workspace_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
         status_filter: Optional[KnowledgeItemStatus] = None,
         type_filter: Optional[KnowledgeItemType] = None,
         tags_filter: Optional[List[str]] = None,
@@ -496,10 +543,11 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         department_ids_filter: Optional[List[UUID]] = None
     ) -> int:
         """
-        Count knowledge items in a workspace with filters.
+        Count knowledge items in a workspace (or account) with filters.
 
         Args:
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (if set, limits to that workspace)
+            account_id: Account ID (required when workspace_id is None)
             status_filter: Optional status filter
             type_filter: Optional type filter
             tags_filter: Optional tags filter (array of tag strings)
@@ -510,10 +558,10 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         Returns:
             Count of knowledge items
         """
-        # Build the same query as get_by_workspace but for counting
+        scope = knowledge_item_workspace_or_account_scope(workspace_id, account_id)
         stmt = select(func.count(KnowledgeItem.id)).where(
             and_(
-                KnowledgeItem.workspace_id == workspace_id,
+                scope,
                 KnowledgeItem.deleted_at.is_(None)
             )
         )
@@ -562,13 +610,15 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
     
     async def get_workspace_stats(
         self,
-        workspace_id: UUID
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
     ) -> Dict[str, Any]:
         """
-        Get statistics for knowledge items in a workspace.
+        Get statistics for knowledge items in a workspace or account.
         
         Args:
-            workspace_id: Workspace ID
+            workspace_id: Workspace ID (optional if account_id set)
+            account_id: Account ID when aggregating across the account
             
         Returns:
             Dictionary with statistics
@@ -578,6 +628,7 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         for status in KnowledgeItemStatus:
             count = await self.count_by_workspace(
                 workspace_id=workspace_id,
+                account_id=account_id,
                 status_filter=status
             )
             status_counts[status.value] = count
@@ -587,15 +638,17 @@ class KnowledgeItemRepository(BaseRepository[KnowledgeItem]):
         for item_type in KnowledgeItemType:
             count = await self.count_by_workspace(
                 workspace_id=workspace_id,
+                account_id=account_id,
                 type_filter=item_type
             )
             type_counts[item_type.value] = count
         
-        # Total count
-        total_count = await self.count_by_workspace(workspace_id=workspace_id)
+        total_count = await self.count_by_workspace(workspace_id=workspace_id, account_id=account_id)
         
+        ws_key = str(workspace_id) if workspace_id else None
         return {
-            "workspace_id": str(workspace_id),
+            "workspace_id": ws_key,
+            "account_id": str(account_id) if account_id else None,
             "total_items": total_count,
             "by_status": status_counts,
             "by_type": type_counts,

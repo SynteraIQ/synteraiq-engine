@@ -18,6 +18,7 @@ from datetime import datetime
 import json
 import os
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import UploadFile
 
@@ -39,7 +40,14 @@ from core_platform.repositories.knowledge import (
     ReviewRepository,
     TelemetryRepository
 )
+from core_platform.repositories.knowledge.knowledge_item_repository import (
+    knowledge_item_workspace_or_account_scope,
+)
+from core_platform.entities.knowledge.knowledge_item import KnowledgeItem
+from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.core.memberships import AccountMembership
 from core_platform.utils.logging import get_logger
+from core_platform.knowledge_scope import pinecone_namespace_for_knowledge
 
 logger = get_logger(__name__)
 
@@ -86,12 +94,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         session: AsyncSession,
         current_user_id: Optional[UUID] = None,
         request_id: Optional[str] = None,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
     ):
         super().__init__(session, current_user_id, request_id)
         IQCompositionMixin.__init__(self)
         
         self.workspace_id = workspace_id
+        self.account_id = account_id
         
         # Initialize repositories
         self._initialize_repositories()
@@ -136,21 +146,24 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             session=self.session,
             current_user_id=user_id,
             request_id=self.request_id or "",
-            workspace_id=self.workspace_id or uuid4()
+            workspace_id=self.workspace_id,
+            account_id=self.account_id,
         )
         
         publish_iq = PublishIQ(
             session=self.session,
             current_user_id=user_id,
             request_id=self.request_id or "",
-            workspace_id=self.workspace_id or uuid4()
+            workspace_id=self.workspace_id,
+            account_id=self.account_id,
         )
         
         train_iq = TrainIQ(
             session=self.session,
             current_user_id=user_id,
             request_id=self.request_id or "",
-            workspace_id=self.workspace_id or uuid4()
+            workspace_id=self.workspace_id,
+            account_id=self.account_id,
         )
         
         # Add services to composition
@@ -161,6 +174,29 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
         self.add_service(train_iq, position=4)    # Fifth in pipeline
         
         logger.info(f"Initialized KnowledgeIQ with services: {self.get_pipeline()}")
+
+    async def _item_accessible(self, item: Optional[KnowledgeItem]) -> bool:
+        """Enforce workspace or account scope for a knowledge item."""
+        if not item:
+            return False
+        if self.workspace_id is not None:
+            return item.workspace_id == self.workspace_id
+        if self.account_id is None:
+            return False
+        if item.workspace_id is not None:
+            ws = await self.session.get(Workspace, item.workspace_id)
+            return bool(ws and ws.account_id == self.account_id)
+        stmt = select(AccountMembership).where(
+            AccountMembership.account_id == self.account_id,
+            AccountMembership.user_id == item.owner_id,
+            AccountMembership.deleted_at.is_(None),
+        ).limit(1)
+        r = await self.session.execute(stmt)
+        return r.scalar_one_or_none() is not None
+
+    def _pinecone_scope_for_item(self, item: KnowledgeItem) -> str:
+        """Pinecone namespace for a knowledge item (workspace or account-level)."""
+        return pinecone_namespace_for_knowledge(item.workspace_id, self.account_id)
     
     async def ask_question(
         self,
@@ -192,6 +228,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             iq_context = IQContext(
                 user_id=self.current_user_id,
                 workspace_id=self.workspace_id,
+                account_id=self.account_id,
                 request_id=self.request_id,
                 session=self.session
             )
@@ -265,6 +302,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             iq_context = IQContext(
                 user_id=self.current_user_id,
                 workspace_id=self.workspace_id,
+                account_id=self.account_id,
                 request_id=self.request_id,
                 session=self.session
             )
@@ -435,6 +473,28 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             workspace_id=workspace_id or self.workspace_id
         )
     
+    async def _resolve_s3_account_id(self) -> str:
+        """
+        Tenant id used as first segment in S3 keys. Must match between upload and ingest.
+
+        Workspace context: resolve from workspace row. Account-level (no workspace): use
+        KnowledgeIQ.account_id — never \"default\" when account_id is set (avoids ingest mismatch).
+        """
+        if self.workspace_id and self.session:
+            try:
+                from core_platform.repositories.core.workspace import WorkspaceRepository
+                workspace_repo = WorkspaceRepository(self.session)
+                workspace = await workspace_repo.get_by_id(self.workspace_id)
+                if workspace and workspace.account_id is not None:
+                    aid = str(workspace.account_id)
+                    logger.info(f"Using account_id from workspace: {aid}")
+                    return aid
+            except Exception as e:
+                logger.warning(f"Could not get account_id from workspace: {e}")
+        if self.account_id is not None:
+            return str(self.account_id)
+        return "default"
+
     async def _get_storage_instance(self):
         """Get storage instance with S3 preferred, filesystem fallback."""
         try:
@@ -450,18 +510,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             if aws_access_key and aws_secret_key:
                 logger.info("AWS credentials found, attempting S3 storage...")
                 
-                # Get account_id from workspace
-                account_id = "default"  # Default fallback
-                if self.workspace_id and self.session:
-                    try:
-                        from core_platform.repositories.core.workspace import WorkspaceRepository
-                        workspace_repo = WorkspaceRepository(self.session)
-                        workspace = await workspace_repo.get_by_id(self.workspace_id)
-                        if workspace and workspace.account_id is not None:
-                            account_id = str(workspace.account_id)
-                            logger.info(f"Using account_id from workspace: {account_id}")
-                    except Exception as e:
-                        logger.warning(f"Could not get account_id from workspace: {e}")
+                account_id = await self._resolve_s3_account_id()
                 
                 # Try S3 storage first
                 try:
@@ -562,7 +611,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             storage_result = await storage.store_file(
                 file_content=file_content,
                 filename=file.filename or "",
-                workspace_id=self.workspace_id or UUID(),
+                workspace_id=self.workspace_id,
                 knowledge_item_id=None,  # Will be set after document creation
                 metadata=metadata,
                 service_type="knowledge"
@@ -646,7 +695,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Check if document exists and user has permission
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return ServiceResult.error_result("Document not found or access denied")
             
             # Read file content if not provided
@@ -666,7 +715,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             storage_result = await storage.store_file(
                 file_content=file_content,
                 filename=file.filename or f"document_{doc_id}",
-                workspace_id=self.workspace_id or UUID(),
+                workspace_id=self.workspace_id,
                 knowledge_item_id=doc_id,
                 metadata={
                     "doc_id": str(doc_id),
@@ -726,18 +775,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             from core_platform.services.iq_framework.components import StorageFactory
             from core_platform.services.iq_framework.components.storage.s3_config import get_s3_config_from_env
             
-            # Get account_id from workspace
-            account_id = "default"
-            if self.workspace_id and self.session:
-                try:
-                    from core_platform.repositories.core.workspace import WorkspaceRepository
-                    workspace_repo = WorkspaceRepository(self.session)
-                    workspace = await workspace_repo.get_by_id(self.workspace_id)
-                    if workspace and workspace.account_id is not None:
-                        account_id = str(workspace.account_id)
-                        logger.info(f"Using account_id from workspace: {account_id}")
-                except Exception as e:
-                    logger.warning(f"Could not get account_id from workspace: {e}")
+            account_id = await self._resolve_s3_account_id()
             
             # Create S3 storage configuration
             s3_config = get_s3_config_from_env(account_id)
@@ -784,8 +822,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
+            
+            pine_scope = self._pinecone_scope_for_item(knowledge_item)
             
             # Import necessary components
             from core_platform.services.iq_framework.components import (
@@ -809,7 +849,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     
                     pinecone_service = PineconeVectorService()
                     vector_delete_success = await pinecone_service.delete_by_knowledge_item(
-                        workspace_id=str(self.workspace_id),
+                        workspace_id=pine_scope,
                         knowledge_item_id=str(doc_id)
                     )
                     
@@ -876,16 +916,16 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     parts = file_path.replace("s3://", "").split("/", 1)
                     s3_key = parts[1] if len(parts) > 1 else ""
                     logger.info(f"Using S3 key for retrieval: {s3_key}")
-                    storage_result = await storage.retrieve_file(s3_key, self.workspace_id)
+                    storage_result = await storage.retrieve_file(s3_key, knowledge_item.workspace_id)
                 elif file_path.startswith("/storage/"):
                     # Filesystem URL format: /storage/relative/path
                     relative_path = file_path[9:]  # Remove "/storage/" prefix
                     logger.info(f"Using relative path for storage: {relative_path}")
-                    storage_result = await storage.retrieve_file(relative_path, self.workspace_id)
+                    storage_result = await storage.retrieve_file(relative_path, knowledge_item.workspace_id)
                 else:
                     # Direct path
                     logger.info(f"Using direct path for storage: {file_path}")
-                    storage_result = await storage.retrieve_file(file_path, self.workspace_id)
+                    storage_result = await storage.retrieve_file(file_path, knowledge_item.workspace_id)
                 
                 if not storage_result.success:
                     logger.error(f"Failed to retrieve file from storage: {storage_result.error}")
@@ -1262,14 +1302,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                                 if hasattr(pinecone_service, 'upsert_chunk_vectors_batch'):
                                     batch_success = await pinecone_service.upsert_chunk_vectors_batch(
                                         chunks=batch,
-                                        workspace_id=str(self.workspace_id),
+                                        workspace_id=pine_scope,
                                         knowledge_item_id=str(doc_id),
                                         batch_size=PINECONE_BATCH_SIZE
                                     )
                                 else:
                                     batch_success = await pinecone_service.upsert_chunk_vectors(
                                         chunks=batch,
-                                        workspace_id=str(self.workspace_id),
+                                        workspace_id=pine_scope,
                                         knowledge_item_id=str(doc_id)
                                     )
                                 
@@ -1392,8 +1432,11 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             logger.info(f"Document found - workspace: {knowledge_item.workspace_id}, owner: {knowledge_item.owner_id}")
             
             # Check workspace match for multi-tenancy
-            if self.workspace_id and knowledge_item.workspace_id != self.workspace_id:
-                logger.error(f"Workspace mismatch: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
+            if not await self._item_accessible(knowledge_item):
+                logger.error(
+                    f"Document not accessible in current scope: doc workspace {knowledge_item.workspace_id}, "
+                    f"context workspace {self.workspace_id}, account {self.account_id}"
+                )
                 return self._error_result_with_status("Document not found", ServiceResultStatus.FORBIDDEN)
             
             # Handle status as either string or enum
@@ -1574,7 +1617,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Get chunk count using repository
@@ -1629,14 +1672,17 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             logger.info(f"get_document_file: doc_id={doc_id}, found={knowledge_item is not None}")
             if knowledge_item:
                 logger.info(f"Document workspace: {knowledge_item.workspace_id}, User workspace: {self.workspace_id}")
-                logger.info(f"Workspace match: {knowledge_item.workspace_id == self.workspace_id}")
+                logger.info(f"Item accessible: {await self._item_accessible(knowledge_item)}")
             
             if not knowledge_item:
                 logger.error(f"Document not found in get_document_file: {doc_id}")
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
-            if knowledge_item.workspace_id != self.workspace_id:
-                logger.error(f"Workspace mismatch in get_document_file: doc workspace {knowledge_item.workspace_id} != user workspace {self.workspace_id}")
+            if not await self._item_accessible(knowledge_item):
+                logger.error(
+                    f"Access denied in get_document_file: doc workspace {knowledge_item.workspace_id}, "
+                    f"context workspace {self.workspace_id}"
+                )
                 return self._error_result_with_status("Document not accessible", ServiceResultStatus.FORBIDDEN)
             
             # Get file path from source_uri
@@ -1668,7 +1714,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     # Download file from S3
                     storage_result = await storage.retrieve_file(
                         file_path=s3_key,
-                        workspace_id=self.workspace_id or UUID()
+                        workspace_id=knowledge_item.workspace_id,
                     )
                     
                     if not storage_result.success:
@@ -1812,7 +1858,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             ).join(
                 KnowledgeItem, Chunk.knowledge_item_id == KnowledgeItem.id
             ).where(
-                KnowledgeItem.workspace_id == self.workspace_id
+                knowledge_item_workspace_or_account_scope(
+                    self.workspace_id,
+                    self.account_id if self.workspace_id is None else None,
+                )
             ).order_by(
                 text("similarity DESC")
             ).limit(limit * 2)  # Get more results to merge with BM25
@@ -1969,6 +2018,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             offset = (page - 1) * limit
             items = await self.knowledge_item_repo.get_by_workspace(
                 workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
                 offset=offset,
                 limit=limit,
                 status_filter=status_enum,
@@ -1981,6 +2031,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get total count for pagination with all filters
             total_count = await self.knowledge_item_repo.count_by_workspace(
                 workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
                 status_filter=status_enum,
                 tags_filter=tags_filter,
                 topics_filter=topics_filter,
@@ -1993,16 +2044,18 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             for item in items:
                 # Handle status as either string or enum
                 status = item.status.value if hasattr(item.status, 'value') else item.status
+                doc_type = item.type.value if hasattr(item.type, "value") else item.type
+                doc_source = item.source.value if hasattr(item.source, "value") else item.source
                 documents.append({
                     "id": item.id,  # Changed from doc_id to id
                     "workspace_id": item.workspace_id,
                     "department_id": item.department_id,
                     "department_name": item.department.name if item.department else None,
-                    "type": item.type,
+                    "type": doc_type,
                     "status": status,
                     "title": item.title,
                     "summary": item.summary or "",
-                    "source": item.source,
+                    "source": doc_source,
                     "source_uri": item.source_uri,
                     "file_hash": item.file_hash,
                     "owner_id": item.owner_id,
@@ -2064,7 +2117,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Soft delete using repository
@@ -2103,10 +2156,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             if not auth_result.success:
                 return ServiceResult.error_result("Insufficient permissions to delete all documents")
             
-            # Get all documents in workspace
             documents = await self.knowledge_item_repo.get_by_workspace(
-                workspace_id=self.workspace_id or UUID(),
-                limit=10000  # Large limit for bulk operations
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
+                limit=10000,
             )
             
             if not documents:
@@ -2128,34 +2181,40 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             vector_deleted = True
             if all_chunk_ids:
                 try:
-                    # Try direct Pinecone deletion first
                     from core_platform.services.vector.pinecone_service import PineconeVectorService
                     
                     pinecone_service = PineconeVectorService()
                     
-                    # Create proper vector IDs for Pinecone (format: workspace_id_knowledge_item_id_chunk_index)
-                    vector_ids = []
                     for doc in documents:
-                        doc_chunks = await self.chunk_repo.get_by_knowledge_item_id(doc.id)
-                        for i, chunk in enumerate(doc_chunks):
-                            vector_id = f"{self.workspace_id}_{doc.id}_{i}"
-                            vector_ids.append(vector_id)
-                    
-                    # Delete from Pinecone with workspace namespace
-                    vector_deleted = await pinecone_service.delete_vectors(vector_ids, namespace=str(self.workspace_id))
-                    
-                    if not vector_deleted:
-                        logger.warning(f"Failed to delete vectors from Pinecone for all documents")
-                    else:
-                        logger.info(f"Successfully deleted {len(vector_ids)} vectors from Pinecone for all documents")
+                        scope = self._pinecone_scope_for_item(doc)
+                        ok = await pinecone_service.delete_by_knowledge_item(
+                            workspace_id=scope,
+                            knowledge_item_id=str(doc.id),
+                        )
+                        if not ok:
+                            vector_deleted = False
+                            logger.warning(
+                                "Failed to delete Pinecone vectors for document %s (namespace %s)",
+                                doc.id,
+                                scope,
+                            )
+                        else:
+                            logger.info(
+                                "Deleted Pinecone vectors for document %s in namespace %s",
+                                doc.id,
+                                scope,
+                            )
                     
                     # Also try through indexer as backup
                     try:
                         from core_platform.services.iq_framework.components import IndexerFactory
                         
+                        indexer_workspace = pinecone_namespace_for_knowledge(
+                            self.workspace_id, self.account_id
+                        )
                         indexer = IndexerFactory.create_indexer("hybrid", {
                             "db_session": self.session,
-                            "workspace_id": str(self.workspace_id)
+                            "workspace_id": indexer_workspace
                         })
                         
                         if indexer:
@@ -2232,7 +2291,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database using repository
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Create review record using repository
@@ -2296,7 +2355,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Get FAQs (default to empty list if None)
@@ -2344,7 +2403,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Update FAQs
@@ -2393,7 +2452,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Check if FAQs exist
@@ -2453,7 +2512,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
             # Get document from database
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Check if document is processed (has chunks)
@@ -2498,6 +2557,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             iq_context = IQContext(
                 user_id=self.current_user_id,
                 workspace_id=self.workspace_id,
+                account_id=self.account_id,
                 request_id=self.request_id,
                 session=self.session
             )
@@ -2566,7 +2626,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             tags = knowledge_item.tags or []
@@ -2598,7 +2658,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Check for case-insensitive duplicates
@@ -2640,7 +2700,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             if not knowledge_item.tags:
@@ -2684,7 +2744,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Remove duplicates while preserving order (case-insensitive)
@@ -2732,7 +2792,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             topics = knowledge_item.topics or []
@@ -2764,7 +2824,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Check for case-insensitive duplicates
@@ -2806,7 +2866,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             if not knowledge_item.topics:
@@ -2850,7 +2910,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             
             knowledge_item = await self.knowledge_item_repo.get_by_id(doc_id)
             
-            if not knowledge_item or knowledge_item.workspace_id != self.workspace_id:
+            if not await self._item_accessible(knowledge_item):
                 return self._error_result_with_status("Document not found", ServiceResultStatus.NOT_FOUND)
             
             # Remove duplicates while preserving order (case-insensitive)
@@ -2899,8 +2959,10 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             if not auth_result.success:
                 return ServiceResult.error_result("Insufficient permissions to view tags")
             
-            # Get all documents for the user with optional filtering
-            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            documents = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
+            )
             
             if not documents:
                 return ServiceResult.success_result(
@@ -2909,7 +2971,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
                         "tags": [],
                         "total_documents": 0,
                         "filtered_documents": 0,
-                        "message": "No documents found for this workspace"
+                        "message": "No documents found for this workspace or account"
                     }
                 )
             
@@ -2961,8 +3023,10 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             if not auth_result.success:
                 return ServiceResult.error_result("Insufficient permissions to view topics")
             
-            # Get all documents for the user with optional filtering
-            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            documents = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
+            )
             
             if not documents:
                 return ServiceResult.success_result(
@@ -2971,7 +3035,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
                         "topics": [],
                         "total_documents": 0,
                         "filtered_documents": 0,
-                        "message": "No documents found for this workspace"
+                        "message": "No documents found for this workspace or account"
                     }
                 )
             
@@ -3031,8 +3095,10 @@ Format each FAQ as a complete question. Return only the questions, one per line,
             if not auth_result.success:
                 return ServiceResult.error_result("Insufficient permissions to view FAQs")
             
-            # Get all documents for the user with optional filtering
-            documents = await self.knowledge_item_repo.get_by_workspace(self.workspace_id)
+            documents = await self.knowledge_item_repo.get_by_workspace(
+                workspace_id=self.workspace_id,
+                account_id=self.account_id if self.workspace_id is None else None,
+            )
             
             if not documents:
                 return ServiceResult.success_result(
@@ -3041,7 +3107,7 @@ Format each FAQ as a complete question. Return only the questions, one per line,
                         "faqs": [],
                         "total_documents": 0,
                         "filtered_documents": 0,
-                        "message": "No documents found for this workspace"
+                        "message": "No documents found for this workspace or account"
                     }
                 )
             

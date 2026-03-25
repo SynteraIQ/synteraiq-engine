@@ -108,6 +108,7 @@ class IQContext:
     """
     user_id: Optional[UUID] = None
     workspace_id: Optional[UUID] = None
+    account_id: Optional[UUID] = None
     request_id: Optional[str] = None
     session_id: Optional[str] = None
     session: Optional[Any] = None  # Database session
@@ -118,6 +119,7 @@ class IQContext:
         return {
             "user_id": str(self.user_id) if self.user_id else None,
             "workspace_id": str(self.workspace_id) if self.workspace_id else None,
+            "account_id": str(self.account_id) if self.account_id else None,
             "request_id": self.request_id,
             "session_id": self.session_id,
             "metadata": self.metadata or {}

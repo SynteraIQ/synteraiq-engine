@@ -191,6 +191,13 @@ class Settings(BaseSettings):
 
     FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
 
+    # Knowledge assistant playbook: list/get/seed visibility (align with UI NEXT_PUBLIC_SHOW_KNOWLEDGE_ASSISTANT)
+    SHOW_KNOWLEDGE_ASSISTANT: bool = os.getenv("SHOW_KNOWLEDGE_ASSISTANT", "").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    )
+
     # Notifications: in-app bell/DB notifications (on by default; set NOTIFICATION_IN_APP_ENABLED=false to disable)
     NOTIFICATION_IN_APP_ENABLED: bool = (
         os.getenv("NOTIFICATION_IN_APP_ENABLED", "true").lower() == "true"

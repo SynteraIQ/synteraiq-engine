@@ -36,16 +36,18 @@ class TrainIQ(BaseIQService, ITrainIQ):
         session,
         current_user_id: UUID,
         request_id: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
     ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
             request_id=request_id
         )
-        
-        # Store workspace_id separately
+        if workspace_id is None and account_id is None:
+            raise ValueError("TrainIQ requires workspace_id and/or account_id")
         self.workspace_id = workspace_id
+        self.account_id = account_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -456,6 +458,8 @@ class TrainIQ(BaseIQService, ITrainIQ):
         """Get training data for retrieval optimization."""
         # Get query performance data from telemetry
         try:
+            if self.workspace_id is None:
+                return []
             recent_queries = await self.telemetry_repo.get_recent_queries(
                 workspace_id=self.workspace_id,
                 hours=24 * 7,  # Last 7 days

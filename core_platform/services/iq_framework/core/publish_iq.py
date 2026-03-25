@@ -35,16 +35,18 @@ class PublishIQ(BaseIQService, IPublishIQ):
         session,
         current_user_id: UUID,
         request_id: str,
-        workspace_id: UUID
+        workspace_id: Optional[UUID] = None,
+        account_id: Optional[UUID] = None,
     ):
         super().__init__(
             session=session,
             current_user_id=current_user_id,
             request_id=request_id
         )
-        
-        # Store workspace_id separately
+        if workspace_id is None and account_id is None:
+            raise ValueError("PublishIQ requires workspace_id and/or account_id")
         self.workspace_id = workspace_id
+        self.account_id = account_id
         
         # Initialize repositories
         self.knowledge_item_repo = KnowledgeItemRepository(session)
@@ -264,6 +266,7 @@ class PublishIQ(BaseIQService, IPublishIQ):
             if status_filter == "ready":
                 items = await self.knowledge_item_repo.get_by_status(
                     workspace_id=self.workspace_id,
+                    account_id=self.account_id if self.workspace_id is None else None,
                     status=KnowledgeItemStatus.READY,
                     limit=limit,
                     offset=offset
@@ -275,6 +278,7 @@ class PublishIQ(BaseIQService, IPublishIQ):
                 # Get all items that could be published
                 items = await self.knowledge_item_repo.get_by_workspace(
                     workspace_id=self.workspace_id,
+                    account_id=self.account_id if self.workspace_id is None else None,
                     status_filter=KnowledgeItemStatus.READY,
                     limit=limit,
                     offset=offset
@@ -345,9 +349,13 @@ class PublishIQ(BaseIQService, IPublishIQ):
             issues.append("No content blobs found")
         
         # Check for processing errors
-        error_blobs = await self.content_blob_repo.get_processing_errors(
-            workspace_id=self.workspace_id,
-            limit=100
+        error_blobs = (
+            await self.content_blob_repo.get_processing_errors(
+                workspace_id=self.workspace_id,
+                limit=100
+            )
+            if self.workspace_id is not None
+            else []
         )
         
         item_error_blobs = [blob for blob in error_blobs if blob.knowledge_item_id == knowledge_item.id]
@@ -479,7 +487,8 @@ class PublishIQ(BaseIQService, IPublishIQ):
     
     async def _get_items_under_review(self, limit: int, offset: int) -> List[KnowledgeItem]:
         """Get items that are currently under review."""
-        # Get items with pending or in-progress reviews
+        if self.workspace_id is None:
+            return []
         pending_reviews = await self.review_repo.get_pending_reviews(
             workspace_id=self.workspace_id,
             limit=limit,

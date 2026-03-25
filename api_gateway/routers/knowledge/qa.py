@@ -14,10 +14,9 @@ from pydantic import BaseModel, Field, model_validator
 import json
 import asyncio
 
-from api_gateway.dependencies.auth import get_current_user
-from api_gateway.dependencies.workspace import get_current_workspace
+from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.workspace import get_current_workspace_optional
 from core_platform.db.async_session import get_async_session
-from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
 from api_gateway.middleware.rate_limit import limiter
@@ -69,8 +68,8 @@ class QuestionResponse(BaseModel):
 async def ask_question(
     request: Request,
     question_request: QuestionRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> QuestionResponse:
     """
@@ -121,7 +120,7 @@ async def ask_question(
         if not chat_session_id:
             chat_session = await chat_service.create_session(
                 user_id=current_user.id,
-                workspace_id=current_workspace.id,
+                workspace_id=current_workspace.id if current_workspace else None,
                 title=None,  # Will be generated asynchronously
                 context_metadata={"query_type": "global"}
             )
@@ -140,7 +139,8 @@ async def ask_question(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
         
         # Merge manual_ids into context
@@ -234,8 +234,8 @@ async def ask_question(
 async def ask_question_to_documents(
     request: Request,
     question_request: DocumentQuestionRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> QuestionResponse:
     """
@@ -285,7 +285,7 @@ async def ask_question_to_documents(
         if not chat_session_id:
             chat_session = await chat_service.create_session(
                 user_id=current_user.id,
-                workspace_id=current_workspace.id,
+                workspace_id=current_workspace.id if current_workspace else None,
                 title=None,  # Will be generated asynchronously
                 context_metadata={"query_type": "document-specific"}
             )
@@ -304,7 +304,8 @@ async def ask_question_to_documents(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
         
         # Prepare context with document IDs and manual IDs
@@ -399,8 +400,8 @@ async def ask_question_to_documents(
 async def ask_question_to_documents_stream(
     request: Request,
     question_request: DocumentQuestionRequest,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ):
     """
@@ -441,7 +442,7 @@ async def ask_question_to_documents_stream(
             if not chat_session_id:
                 chat_session = await chat_service.create_session(
                     user_id=current_user.id,
-                    workspace_id=current_workspace.id,
+                    workspace_id=current_workspace.id if current_workspace else None,
                     title=None,  # Will be generated asynchronously
                     context_metadata={"query_type": "document-specific"}
                 )
@@ -463,7 +464,8 @@ async def ask_question_to_documents_stream(
                 session=session,
                 current_user_id=current_user.id,
                 request_id=request.headers.get("x-request-id", "unknown"),
-                workspace_id=current_workspace.id
+                workspace_id=current_workspace.id if current_workspace else None,
+                account_id=current_user.account_id,
             )
             
             # Prepare context with document IDs and manual IDs
@@ -539,8 +541,8 @@ async def ask_question_to_documents_stream(
 @limiter.limit("20 per minute")  # Limit suggestion requests
 async def get_question_suggestions(
     request: Request,
-    current_user: User = Depends(get_current_user),
-    current_workspace: Workspace = Depends(get_current_workspace),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
     session = Depends(get_async_session)
 ) -> Dict[str, Any]:
     """
@@ -556,7 +558,8 @@ async def get_question_suggestions(
             session=session,
             current_user_id=current_user.id,
             request_id=request.headers.get("x-request-id", "unknown"),
-            workspace_id=current_workspace.id
+            workspace_id=current_workspace.id if current_workspace else None,
+            account_id=current_user.account_id,
         )
         
         # Get document statistics for suggestions
