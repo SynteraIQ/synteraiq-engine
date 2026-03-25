@@ -25,7 +25,6 @@ except ImportError as e:
 from .retrieval.base import RetrievalAdapter, RetrievalChunk
 from .retrieval.google_file_search import GoogleFileSearchAdapter
 from .retrieval.rag_adapter import RAGRetrievalAdapter
-from .retrieval.rag_adapter import RAGRetrievalAdapter
 
 
 def _is_config_available() -> tuple[bool, Optional[Any]]:

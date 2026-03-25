@@ -830,6 +830,8 @@ class PlaybookService:
                 "color": "#0EA5E9",
                 "tabs": [
                     {"id": "insights", "label": "AI Insights", "route": ""},
+                    {"id": "library", "label": "Library", "route": "documents-library"},
+                    {"id": "search", "label": "Search", "route": "search"},
                     {"id": "upload", "label": "Upload", "route": "upload"},
                     {"id": "ask", "label": "Ask", "route": "ask-v2"},
                 ],
@@ -841,7 +843,7 @@ class PlaybookService:
                 {
                     "id": "knowledge_assistant",
                     "name": "Knowledge Assistant",
-                    "model": "gpt-4",
+                    "model": "gpt-4o-mini",
                     "purpose": "Help users upload, govern, and query organizational knowledge",
                     "capabilities": [
                         "document_ingestion",
@@ -853,6 +855,6 @@ class PlaybookService:
             "features": {
                 "document_upload": True,
                 "ask_iq": True,
-                "review_workflow": True,
+                "review_workflow": False,
             },
         }
