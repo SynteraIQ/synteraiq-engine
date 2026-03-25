@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 from datetime import datetime, timezone, timedelta
 
-from sqlalchemy import select, and_, or_, func, desc
+from sqlalchemy import select, and_, or_, func, desc, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -519,3 +519,71 @@ class TelemetryRepository(BaseRepository[Telemetry]):
         )
         
         return deleted_count
+
+    async def count_knowledge_qa_queries(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        days: int = 30,
+    ) -> int:
+        """Count Q&A rows recorded via qa_telemetry (query_context.scope = knowledge_qa)."""
+        start_time = datetime.now(timezone.utc) - timedelta(days=days)
+        conds = [
+            Telemetry.created_at >= start_time,
+            Telemetry.query_context.isnot(None),
+            cast(Telemetry.query_context["account_id"], String) == str(account_id),
+            cast(Telemetry.query_context["scope"], String) == "knowledge_qa",
+        ]
+        if workspace_id is not None:
+            conds.append(
+                cast(Telemetry.query_context["workspace_id"], String) == str(workspace_id)
+            )
+        stmt = select(func.count(Telemetry.id)).where(and_(*conds))
+        result = await self.session.execute(stmt)
+        return int(result.scalar() or 0)
+
+    async def avg_knowledge_qa_generation_ms(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        days: int = 30,
+    ) -> Optional[float]:
+        start_time = datetime.now(timezone.utc) - timedelta(days=days)
+        conds = [
+            Telemetry.created_at >= start_time,
+            Telemetry.query_context.isnot(None),
+            cast(Telemetry.query_context["account_id"], String) == str(account_id),
+            cast(Telemetry.query_context["scope"], String) == "knowledge_qa",
+            Telemetry.generation_time_ms.isnot(None),
+        ]
+        if workspace_id is not None:
+            conds.append(
+                cast(Telemetry.query_context["workspace_id"], String) == str(workspace_id)
+            )
+        stmt = select(func.avg(Telemetry.generation_time_ms)).where(and_(*conds))
+        result = await self.session.execute(stmt)
+        val = result.scalar()
+        return float(val) if val is not None else None
+
+    async def avg_knowledge_qa_confidence(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID],
+        days: int = 30,
+    ) -> Optional[float]:
+        start_time = datetime.now(timezone.utc) - timedelta(days=days)
+        conds = [
+            Telemetry.created_at >= start_time,
+            Telemetry.query_context.isnot(None),
+            cast(Telemetry.query_context["account_id"], String) == str(account_id),
+            cast(Telemetry.query_context["scope"], String) == "knowledge_qa",
+            Telemetry.confidence.isnot(None),
+        ]
+        if workspace_id is not None:
+            conds.append(
+                cast(Telemetry.query_context["workspace_id"], String) == str(workspace_id)
+            )
+        stmt = select(func.avg(Telemetry.confidence)).where(and_(*conds))
+        result = await self.session.execute(stmt)
+        val = result.scalar()
+        return float(val) if val is not None else None

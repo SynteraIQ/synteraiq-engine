@@ -160,7 +160,16 @@ class AskIQ(BaseIQService):
                 follow_up_questions=generation_result.data.get("follow_up_questions", [])
             )
 
-            logger.info(f"Generated answer with {len(output.citations)} citations")
+            chunks = retrieval_result.data.get("chunks") or []
+            n_retrieved = len(chunks)
+            logger.info(
+                "AskIQ completed retrieved=%s citations=%s processing_ms=%s empty_retrieval=%s",
+                n_retrieved,
+                len(output.citations),
+                output.processing_time_ms,
+                n_retrieved == 0,
+                event="ask_iq_completed",
+            )
             return IQResult.success_result(
                 output,
                 message="Answer generated successfully",

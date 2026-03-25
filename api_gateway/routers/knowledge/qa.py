@@ -20,6 +20,11 @@ from core_platform.db.async_session import get_async_session
 from core_platform.entities.core.workspace import Workspace
 from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
 from api_gateway.middleware.rate_limit import limiter
+from api_gateway.routers.knowledge.qa_telemetry import record_knowledge_qa_telemetry
+
+import logging
+
+_qa_logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/qa", tags=["Q&A"])
 
@@ -64,7 +69,7 @@ class QuestionResponse(BaseModel):
 
 
 @router.post("/ask", response_model=QuestionResponse)
-@limiter.limit("10 per minute")  # Limit Q&A requests
+@limiter.limit("30 per minute")  # Limit Q&A requests
 async def ask_question(
     request: Request,
     question_request: QuestionRequest,
@@ -180,10 +185,22 @@ async def ask_question(
             
             # Debug logging for follow-up questions
             follow_up_questions = answer_data.get("follow_up_questions", [])
-            print(f"DEBUG: Follow-up questions in API: {len(follow_up_questions)} questions")
-            if follow_up_questions:
-                print(f"DEBUG: Sample follow-up questions: {follow_up_questions[:2]}")
-            
+            try:
+                await record_knowledge_qa_telemetry(
+                    session,
+                    account_id=current_user.account_id,
+                    workspace_id=current_workspace.id if current_workspace else None,
+                    user_id=current_user.id,
+                    query_text=question_request.question,
+                    processing_time_ms=answer_data["processing_time_ms"],
+                    confidence=float(answer_data["confidence"]),
+                    context_chunks_used=answer_data.get("context_chunks_used", 0),
+                    total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
+                    query_kind="global",
+                )
+            except Exception as exc:
+                _qa_logger.warning("Failed to record Q&A telemetry: %s", exc, exc_info=True)
+
             return QuestionResponse(
                 answer=answer_data["answer"],
                 citations=answer_data["citations"],
@@ -230,7 +247,7 @@ async def ask_question(
 
 
 @router.post("/ask-documents", response_model=QuestionResponse)
-@limiter.limit("10 per minute")  # Limit Q&A requests
+@limiter.limit("30 per minute")  # Limit Q&A requests
 async def ask_question_to_documents(
     request: Request,
     question_request: DocumentQuestionRequest,
@@ -347,10 +364,22 @@ async def ask_question_to_documents(
             
             # Debug logging for follow-up questions
             follow_up_questions = answer_data.get("follow_up_questions", [])
-            print(f"DEBUG: Follow-up questions in document API: {len(follow_up_questions)} questions")
-            if follow_up_questions:
-                print(f"DEBUG: Sample follow-up questions: {follow_up_questions[:2]}")
-            
+            try:
+                await record_knowledge_qa_telemetry(
+                    session,
+                    account_id=current_user.account_id,
+                    workspace_id=current_workspace.id if current_workspace else None,
+                    user_id=current_user.id,
+                    query_text=question_request.question,
+                    processing_time_ms=answer_data["processing_time_ms"],
+                    confidence=float(answer_data["confidence"]),
+                    context_chunks_used=answer_data.get("context_chunks_used", 0),
+                    total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
+                    query_kind="document-specific",
+                )
+            except Exception as exc:
+                _qa_logger.warning("Failed to record Q&A telemetry: %s", exc, exc_info=True)
+
             return QuestionResponse(
                 answer=answer_data["answer"],
                 citations=answer_data["citations"],
