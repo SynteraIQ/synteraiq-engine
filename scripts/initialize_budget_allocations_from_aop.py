@@ -1,275 +1,188 @@
 """
-Initialize Budget Allocations from AOP Projects
+Backfill BudgetAllocation rows from AOPProjectYear using AOPProjectService.
 
-This script creates BudgetAllocation records for all AOP projects
-that don't have them yet. This is the proper long-term solution.
-
-TEMPORARY FIX is in CrossUtilizationService.allocate_from_projects()
-which creates on-the-fly. This script should be run ONCE to initialize
-all existing AOP projects, then removed/replaced with automatic creation
-during AOP upload.
+Uses the same path as AOP upload: `_create_budget_allocation_for_project_year`.
+Requires DB migration `20260325_ba_partial_uq` (partial unique indexes on
+`budget_allocations`) so each AOP project can have one row per fiscal year.
 
 Usage:
-    python scripts/initialize_budget_allocations_from_aop.py
-    python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2025
+    cd synteraiq-engine && python scripts/initialize_budget_allocations_from_aop.py
+    python scripts/initialize_budget_allocations_from_aop.py --fiscal-year 2026
     python scripts/initialize_budget_allocations_from_aop.py --dry-run
+    python scripts/initialize_budget_allocations_from_aop.py --include-zero-planned
 """
 
-import asyncio
-import argparse
-import logging
-from uuid import uuid4
-from decimal import Decimal
-from sqlalchemy import select, and_
-from sqlalchemy.ext.asyncio import AsyncSession
+from __future__ import annotations
 
-from core_platform.db.session_maker import get_async_session_maker
-from core_platform.entities.finance.capex.aop_project import AOPProject
-from core_platform.entities.finance.capex.aop_project_year import AOPProjectYear
-from core_platform.entities.finance.budget_allocation import BudgetAllocation
+import argparse
+import asyncio
+import logging
+import sys
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
+
+# Project root on path (for `python scripts/...` from repo)
+project_root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(project_root))
+
+from core_platform.db import AsyncSessionLocal
+from core_platform.entities.finance import AOPProject, AOPProjectYear
+from core_platform.services.finance.capex.aop.aop_project_service import (
+    AOPProjectService,
+)
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
-async def initialize_budget_allocations(
-    fiscal_year: int = 2025,
-    dry_run: bool = False
-):
+async def backfill_budget_allocations_from_aop_years(
+    fiscal_year: Optional[int] = None,
+    include_zero_planned: bool = False,
+    dry_run: bool = False,
+    limit: Optional[int] = None,
+) -> dict:
     """
-    Create BudgetAllocation for all AOP projects without one.
-
-    Args:
-        fiscal_year: Fiscal year to initialize
-        dry_run: If True, only show what would be created
+    Create or update BudgetAllocation for each AOPProjectYear row via the service.
     """
-    SessionLocal = get_async_session_maker()
-    async with SessionLocal() as session:
-        logger.info(
-            f"═══════════════════════════════════════════════════════════\n"
-            f"💰 INITIALIZE BUDGET ALLOCATIONS FROM AOP\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Fiscal Year: {fiscal_year}\n"
-            f"Dry Run: {dry_run}\n"
-            f"═══════════════════════════════════════════════════════════"
+    async with AsyncSessionLocal() as session:
+        q = (
+            select(AOPProjectYear)
+            .options(selectinload(AOPProjectYear.project))
+            .join(AOPProject, AOPProjectYear.project_id == AOPProject.id)
         )
+        if fiscal_year is not None:
+            q = q.where(AOPProjectYear.fiscal_year == fiscal_year)
+        if not include_zero_planned:
+            q = q.where(AOPProjectYear.planned > 0)
+        q = q.order_by(AOPProjectYear.project_id, AOPProjectYear.fiscal_year)
+        if limit is not None:
+            q = q.limit(limit)
 
-        # Get all AOP projects with their year data
-        stmt = (
-            select(AOPProject)
-            .join(AOPProjectYear, AOPProject.id == AOPProjectYear.aop_project_id)
-            .where(AOPProjectYear.year == fiscal_year)
+        result = await session.execute(q)
+        years = result.scalars().unique().all()
+
+        count_stmt = select(func.count()).select_from(AOPProjectYear).join(
+            AOPProject, AOPProjectYear.project_id == AOPProject.id
         )
-        result = await session.execute(stmt)
-        aop_projects = result.scalars().all()
-
-        logger.info(f"Found {len(aop_projects)} AOP projects for {fiscal_year}")
-
-        created_count = 0
-        skipped_count = 0
-
-        for project in aop_projects:
-            # Check if budget allocation already exists
-            stmt = select(BudgetAllocation).where(
-                and_(
-                    BudgetAllocation.entity_type == 'Project',
-                    BudgetAllocation.entity_id == project.id,
-                    BudgetAllocation.fiscal_year == fiscal_year
-                )
-            )
-            result = await session.execute(stmt)
-            existing = result.scalar_one_or_none()
-
-            if existing:
-                logger.debug(f"  ⏭️  Skipped: {project.name} (already has budget allocation)")
-                skipped_count += 1
-                continue
-
-            # Get the year data to get planned budget
-            stmt = select(AOPProjectYear).where(
-                and_(
-                    AOPProjectYear.aop_project_id == project.id,
-                    AOPProjectYear.year == fiscal_year
-                )
-            )
-            result = await session.execute(stmt)
-            year_data = result.scalar_one_or_none()
-
-            if not year_data:
-                logger.warning(f"  ⚠️  No year data for project {project.name}")
-                continue
-
-            planned_budget = year_data.planned or Decimal(0)
-
-            if dry_run:
-                logger.info(
-                    f"  [DRY RUN] Would create budget allocation:\n"
-                    f"    Project: {project.name} ({project.project_no})\n"
-                    f"    Department: {project.department_id}\n"
-                    f"    Planned Budget: ₹{planned_budget:,.2f}"
-                )
-                created_count += 1
-            else:
-                # Create budget allocation
-                budget_alloc = BudgetAllocation(
-                    id=uuid4(),
-                    account_id=project.account_id,
-                    workspace_id=project.workspace_id,
-                    department_id=project.department_id,
-                    entity_type='Project',
-                    entity_id=project.id,
-                    budget_type='capex',
-                    fiscal_year=fiscal_year,
-                    category='project_budget',
-                    total_budget=planned_budget,
-                    allocated_amount=Decimal(0),
-                    reserved=Decimal(0),
-                    spent_amount=Decimal(0),
-                    is_active=True,
-                    aop_project_id=project.id,  # Link back to AOP project
-                    description=f"Budget for AOP Project: {project.name}",
-                    created_by=project.created_by,
-                    updated_by=project.updated_by
-                )
-
-                session.add(budget_alloc)
-                created_count += 1
-
-                logger.info(
-                    f"  ✓ Created budget allocation:\n"
-                    f"    ID: {budget_alloc.id}\n"
-                    f"    Project: {project.name} ({project.project_no})\n"
-                    f"    Department: {project.department_id}\n"
-                    f"    Total Budget: ₹{planned_budget:,.2f}"
-                )
-
-        if not dry_run:
-            await session.commit()
-            logger.info("\n✅ Transaction committed")
+        if fiscal_year is not None:
+            count_stmt = count_stmt.where(AOPProjectYear.fiscal_year == fiscal_year)
+        if not include_zero_planned:
+            count_stmt = count_stmt.where(AOPProjectYear.planned > 0)
+        total_matching = (await session.execute(count_stmt)).scalar_one()
 
         logger.info(
-            f"\n═══════════════════════════════════════════════════════════\n"
-            f"📊 SUMMARY\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Total AOP Projects: {len(aop_projects)}\n"
-            f"Created: {created_count}\n"
-            f"Skipped (already exist): {skipped_count}\n"
-            f"Dry Run: {dry_run}\n"
-            f"═══════════════════════════════════════════════════════════"
+            "Backfill: fiscal_year=%s include_zero=%s dry_run=%s limit=%s | "
+            "matching_rows=%s fetched=%s",
+            fiscal_year,
+            include_zero_planned,
+            dry_run,
+            limit,
+            total_matching,
+            len(years),
         )
 
-        return {
-            "total": len(aop_projects),
-            "created": created_count,
-            "skipped": skipped_count,
-            "dry_run": dry_run
-        }
+        if dry_run:
+            return {
+                "dry_run": True,
+                "would_process": len(years),
+                "matching_total": total_matching,
+            }
 
+        service = AOPProjectService(session)
+        processed = 0
+        errors = 0
 
-async def sync_aop_to_budget_allocations(fiscal_year: int = 2025):
-    """
-    Update existing BudgetAllocations to match AOP planned budgets.
-
-    Use this if AOP budgets were updated after BudgetAllocations were created.
-
-    Args:
-        fiscal_year: Fiscal year to sync
-    """
-    SessionLocal = get_async_session_maker()
-    async with SessionLocal() as session:
-        logger.info(
-            f"═══════════════════════════════════════════════════════════\n"
-            f"🔄 SYNC AOP TO BUDGET ALLOCATIONS\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Fiscal Year: {fiscal_year}\n"
-            f"═══════════════════════════════════════════════════════════"
-        )
-
-        # Get all budget allocations for projects
-        stmt = select(BudgetAllocation).where(
-            and_(
-                BudgetAllocation.entity_type == 'Project',
-                BudgetAllocation.fiscal_year == fiscal_year,
-                BudgetAllocation.is_active == True
-            )
-        )
-        result = await session.execute(stmt)
-        budget_allocs = result.scalars().all()
-
-        logger.info(f"Found {len(budget_allocs)} budget allocations to check")
-
-        updated_count = 0
-
-        for budget_alloc in budget_allocs:
-            # Get the AOP project year data
-            stmt = select(AOPProjectYear).where(
-                and_(
-                    AOPProjectYear.aop_project_id == budget_alloc.entity_id,
-                    AOPProjectYear.year == fiscal_year
-                )
-            )
-            result = await session.execute(stmt)
-            year_data = result.scalar_one_or_none()
-
-            if not year_data:
-                logger.warning(f"  ⚠️  No AOP year data for budget allocation {budget_alloc.id}")
+        for year_entity in years:
+            project = year_entity.project
+            if not project:
+                logger.warning("Skipping year row with no project: %s", year_entity.id)
+                errors += 1
                 continue
-
-            planned_budget = year_data.planned or Decimal(0)
-
-            if budget_alloc.total_budget != planned_budget:
-                old_total = budget_alloc.total_budget
-                budget_alloc.total_budget = planned_budget
-                updated_count += 1
-
-                logger.info(
-                    f"  ✓ Updated budget allocation {budget_alloc.id}:\n"
-                    f"    Old Total: ₹{old_total:,.2f}\n"
-                    f"    New Total: ₹{planned_budget:,.2f}"
+            user_id = project.updated_by or project.created_by
+            if not user_id:
+                logger.warning(
+                    "Skipping project %s (%s): no created_by/updated_by",
+                    project.id,
+                    project.name,
                 )
+                errors += 1
+                continue
+            try:
+                await service._create_budget_allocation_for_project_year(
+                    project=project,
+                    year_entity=year_entity,
+                    user_id=user_id,
+                    selected_fiscal_year=None,
+                )
+                processed += 1
+                if processed % 200 == 0:
+                    await session.flush()
+                    logger.info("  ... processed %s rows", processed)
+            except Exception as e:
+                logger.error(
+                    "Failed project=%s FY=%s: %s",
+                    project.id,
+                    year_entity.fiscal_year,
+                    e,
+                    exc_info=True,
+                )
+                errors += 1
 
         await session.commit()
-
-        logger.info(
-            f"\n═══════════════════════════════════════════════════════════\n"
-            f"📊 SYNC SUMMARY\n"
-            f"═══════════════════════════════════════════════════════════\n"
-            f"Total Checked: {len(budget_allocs)}\n"
-            f"Updated: {updated_count}\n"
-            f"═══════════════════════════════════════════════════════════"
-        )
-
+        logger.info("Committed. processed=%s errors=%s", processed, errors)
         return {
-            "total": len(budget_allocs),
-            "updated": updated_count
+            "dry_run": False,
+            "processed": processed,
+            "errors": errors,
+            "matching_total": total_matching,
         }
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Initialize BudgetAllocations from AOP projects"
+        description="Backfill BudgetAllocations from AOP project years"
     )
     parser.add_argument(
         "--fiscal-year",
         type=int,
-        default=2025,
-        help="Fiscal year to initialize (default: 2025)"
+        default=None,
+        help="Limit to a single fiscal year (default: all years)",
+    )
+    parser.add_argument(
+        "--include-zero-planned",
+        action="store_true",
+        help="Include AOPProjectYear rows where planned is 0",
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Show what would be created without actually creating"
+        help="Count rows only; do not write",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Max rows to process (testing)",
     )
     parser.add_argument(
         "--sync",
         action="store_true",
-        help="Sync existing budget allocations with AOP budgets"
+        help="Removed: previously broken. Do not use.",
     )
 
     args = parser.parse_args()
-
     if args.sync:
-        asyncio.run(sync_aop_to_budget_allocations(args.fiscal_year))
-    else:
-        asyncio.run(initialize_budget_allocations(args.fiscal_year, args.dry_run))
+        print("--sync is no longer supported; use BudgetMutationService / API sync.")
+        sys.exit(1)
 
+    asyncio.run(
+        backfill_budget_allocations_from_aop_years(
+            fiscal_year=args.fiscal_year,
+            include_zero_planned=args.include_zero_planned,
+            dry_run=args.dry_run,
+            limit=args.limit,
+        )
+    )

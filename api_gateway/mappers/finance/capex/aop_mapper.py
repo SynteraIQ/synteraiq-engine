@@ -334,6 +334,11 @@ class AOPMapper(BaseDisplayMapper):
         project_dict['total_available'] = raw_total_available
         project_dict['total_likely'] = raw_total_likely
 
+        utilization_pct = 0.0
+        if raw_total_budget > 0:
+            utilization_pct = round(raw_total_actuals / raw_total_budget * 100, 2)
+        project_dict['utilization_percentage'] = utilization_pct
+
         display_unit = normalize_unit('Lacs')
         for field_name, value in [
             ('total_budget', raw_total_budget),

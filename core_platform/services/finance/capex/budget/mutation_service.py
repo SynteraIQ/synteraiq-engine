@@ -445,6 +445,20 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
                 delta=-released_amount_abs,
             )
 
+            # Reconcile BudgetAllocation from AOPProjectYear as a safety net
+            try:
+                await self.sync_budget_allocation_from_aop(
+                    aop_project_id=aop_project_id,
+                    fiscal_year=fiscal_year,
+                    synced_by=released_by,
+                    reason="Auto-sync after budget release",
+                )
+            except Exception:
+                self.logger.warning(
+                    "⚠️ Post-release reconciliation failed (non-fatal)",
+                    exc_info=True,
+                )
+
         self.log_info(
             "Budget reservation released",
             proposal_id=str(proposal_id),
@@ -593,6 +607,21 @@ class BudgetMutationService(BudgetMutationPort, BudgetMovementMixin, AuditLoggin
             allocation_id=str(allocation_id),
             amount=str(allocated_amount),
         )
+
+        # Reconcile BudgetAllocation from AOPProjectYear as a safety net
+        if aop_project_id and fiscal_year:
+            try:
+                await self.sync_budget_allocation_from_aop(
+                    aop_project_id=aop_project_id,
+                    fiscal_year=fiscal_year,
+                    synced_by=allocated_by,
+                    reason="Auto-sync after budget allocation",
+                )
+            except Exception:
+                self.logger.warning(
+                    "⚠️ Post-allocate reconciliation failed (non-fatal)",
+                    exc_info=True,
+                )
 
     async def record_transfer(
         self,

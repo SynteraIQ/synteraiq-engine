@@ -32,7 +32,7 @@ from core_platform.repositories.finance.budget_allocation_repository import Budg
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
 from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
-from core_platform.utils.currency_utils import normalize_unit
+from core_platform.utils.currency_utils import normalize_unit, format_currency
 
 logger = get_logger(__name__)
 
@@ -1067,8 +1067,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     )
                     result = updated_project
 
-                    # 🆕 SYNC BUDGET ALLOCATIONS for updated years (only when year_allocations were in payload)
-                    if year_allocations is not None:
+                    # Sync BudgetAllocations for ALL years (planned>0 and planned==0)
+                    # This covers: year_allocations in payload, unbudgeted type change, etc.
+                    if year_allocations is not None or budget_type == 'unbudgeted':
                         selected_fiscal_year = update_data.get('fiscal_year')
                         for year_entity in updated_project.years:
                             if year_entity.planned and year_entity.planned > 0:
@@ -1077,6 +1078,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                                     year_entity=year_entity,
                                     user_id=user_id,
                                     selected_fiscal_year=selected_fiscal_year
+                                )
+                            else:
+                                await self._zero_budget_allocation_for_year(
+                                    project=updated_project,
+                                    year_entity=year_entity,
+                                    user_id=user_id,
                                 )
                         logger.info(
                             f"Budget allocations synced for project {project_id}"
@@ -1202,6 +1209,22 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 if existing_year.fiscal_year not in upload_years:
                     years_removed.append(existing_year.fiscal_year)
                     await self._year_repo.delete_entity(existing_year.id)
+                    # Deactivate the orphaned BudgetAllocation for this deleted year
+                    orphan_alloc = await self._budget_repo.find_by_aop_project_and_year(
+                        aop_project_id=project_id,
+                        fiscal_year=existing_year.fiscal_year,
+                    )
+                    if orphan_alloc:
+                        orphan_alloc.is_active = False
+                        orphan_alloc.total_budget = Decimal("0")
+                        orphan_alloc.allocated_amount = Decimal("0")
+                        orphan_alloc.reserved = Decimal("0")
+                        orphan_alloc.updated_by = user_id
+                        orphan_alloc.updated_at = datetime.utcnow()
+                        logger.info(
+                            f"Deactivated orphaned BudgetAllocation {orphan_alloc.id} "
+                            f"for removed FY{existing_year.fiscal_year}"
+                        )
 
             # Add all upload years (will be created new)
             years_to_update = list(upload_years.values())
@@ -1473,8 +1496,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             project: The AOP project
             year_entity: The project year data with planned budget
             user_id: User uploading the AOP
-            selected_fiscal_year: User-selected fiscal year during upload (e.g., 2026 for FY2026)
-                                  This determines which years are "historical" vs "current/future"
+            selected_fiscal_year: Kept for backward compatibility (no longer used)
         """
         from core_platform.entities.finance.budget_allocation import BudgetAllocation
 
@@ -1486,66 +1508,148 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             f"    Approved: ₹{year_entity.approved:,.2f}"
         )
 
-        # Use user-selected fiscal year to determine historical vs current/future
-        # If not provided, fall back to current fiscal year utility
-        from core_platform.utils.fiscal_year import get_current_fiscal_year
-        if selected_fiscal_year:
-            current_fiscal_year = selected_fiscal_year
-            logger.info(f"    Using user-selected fiscal year: FY{current_fiscal_year}")
-        else:
-            # Fallback: use current fiscal year utility (Indian fiscal year logic)
-            current_fiscal_year = get_current_fiscal_year()
-            logger.info(f"    No fiscal year selected, using current fiscal year: FY{current_fiscal_year}")
+        # Always use planned as total_budget (matches sync_budget_allocation_from_aop).
+        # allocated_amount and reserved_amount are synced from AOPProjectYear directly.
+        total_budget_abs = year_entity.planned or Decimal(0)
+        logger.info(
+            f"    → Using planned (₹{total_budget_abs:,.2f} abs) as total_budget"
+        )
 
-        # For historical years (FY < selected): use approved as total budget (already allocated in the past)
-        # For current/future years (FY >= selected): use planned as total budget (new allocations)
-        is_historical_year = year_entity.fiscal_year < current_fiscal_year
-
-        if is_historical_year:
-            # Historical year: approved budget represents what was already allocated
-            total_budget = year_entity.approved or year_entity.planned or Decimal(0)
-            allocated_amount = year_entity.approved or Decimal(0)
-            logger.info(
-                f"    📅 Historical year detected (FY{year_entity.fiscal_year} < FY{current_fiscal_year})\n"
-                f"    → Using approved (₹{total_budget:,.2f}) as total_budget\n"
-                f"    → Marking as allocated (₹{allocated_amount:,.2f})"
-            )
-        else:
-            # Current/Future year: planned budget is available for new allocations
-            total_budget = year_entity.planned or Decimal(0)
-            allocated_amount = Decimal(0)  # Nothing allocated yet for future years
-            logger.info(
-                f"    📅 Current/Future year detected (FY{year_entity.fiscal_year} >= FY{current_fiscal_year})\n"
-                f"    → Using planned (₹{total_budget:,.2f}) as total_budget\n"
-                f"    → Starting with allocated = ₹0 (new year)"
-            )
-
-        # Check if budget allocation already exists for this project year (use repository)
+        # One row per (aop_project_id, fiscal_year); do not reuse department-level rows.
         existing = await self._budget_repo.find_by_aop_project_and_year(
             aop_project_id=project.id,
-            fiscal_year=year_entity.fiscal_year
+            fiscal_year=year_entity.fiscal_year,
         )
-        # Avoid unique constraint violation: one row per (account, workspace, fiscal_year, department, category, budget_type)
+
         if not existing:
-            existing = await self._budget_repo.find_by_natural_key(
+            from core_platform.utils.currency_utils import to_display
+
+            currency_code = project.currency or "INR"
+            currency_unit = "LACS" if currency_code.upper() == "INR" else currency_code
+
+            total_budget = to_display(total_budget_abs, currency_unit)
+            allocated_from_aop = to_display(
+                Decimal(str(year_entity.allocated_amount or 0)),
+                currency_unit,
+            )
+            reserved_from_aop = to_display(
+                Decimal(str(year_entity.reserved_amount or 0)),
+                currency_unit,
+            )
+
+            budget_alloc = BudgetAllocation(
                 account_id=project.account_id,
                 workspace_id=project.workspace_id,
-                fiscal_year=year_entity.fiscal_year,
                 department_id=project.department_id,
-                category="project_budget",
+                entity_type="Project",
+                entity_id=project.id,
+                fiscal_year=year_entity.fiscal_year,
                 budget_type="capex",
+                category="project_budget",
+                total_budget=total_budget,
+                allocated_amount=allocated_from_aop,
+                reserved=reserved_from_aop,
+                spent_amount=Decimal(0),
+                currency=currency_unit,
+                is_active=True,
+                aop_project_id=project.id,
+                description=f"Budget for AOP Project: {project.name} ({project.project_no})",
+                created_by=user_id,
+                updated_by=user_id,
             )
+
+            try:
+                async with self.session.begin_nested():
+                    self.session.add(budget_alloc)
+                    await self.session.flush()
+            except IntegrityError as e:
+                logger.warning(
+                    "Budget allocation insert conflict (concurrent create); re-fetching: %s",
+                    e,
+                )
+                existing = await self._budget_repo.find_by_aop_project_and_year(
+                    aop_project_id=project.id,
+                    fiscal_year=year_entity.fiscal_year,
+                )
+                if not existing:
+                    logger.error(
+                        "BudgetAllocation insert failed and row still missing for "
+                        "project_id=%s fiscal_year=%s",
+                        project.id,
+                        year_entity.fiscal_year,
+                    )
+                    raise
+            else:
+                try:
+                    from core_platform.services.audit.entity_audit_writers import (
+                        write_budget_allocation_audit,
+                    )
+
+                    await write_budget_allocation_audit(
+                        session=self.session,
+                        allocation=budget_alloc,
+                        action="create",
+                        performed_by=user_id,
+                    )
+                except Exception as e:
+                    logger.warning(
+                        "Entity audit write failed (budget still created): %s",
+                        e,
+                        exc_info=True,
+                    )
+
+                from core_platform.entities.finance.capex.budget_movement import (
+                    CapExBudgetMovement,
+                )
+
+                movement = CapExBudgetMovement(
+                    id=uuid4(),
+                    account_id=project.account_id,
+                    proposal_id=None,
+                    movement_type="sync_from_aop",
+                    amount=Decimal(0),
+                    currency=currency_unit,
+                    budget_allocation_id=budget_alloc.id,
+                    before_reserved=Decimal(0),
+                    after_reserved=reserved_from_aop,
+                    before_allocated=Decimal(0),
+                    after_allocated=allocated_from_aop,
+                    before_available=total_budget,
+                    after_available=budget_alloc.available_budget,
+                    fiscal_year=year_entity.fiscal_year,
+                    performed_by=user_id,
+                    performed_at=datetime.utcnow(),
+                    reason=(
+                        f"AOP creation: BudgetAllocation created from AOPProjectYear for "
+                        f"{project.name} (FY{year_entity.fiscal_year})"
+                    ),
+                    context={
+                        "before_total": "0",
+                        "after_total": str(total_budget),
+                        "aop_planned": str(year_entity.planned or 0),
+                        "aop_allocated_abs": str(year_entity.allocated_amount or 0),
+                        "aop_reserved_abs": str(year_entity.reserved_amount or 0),
+                        "sync_source": "AOPProjectYear",
+                    },
+                )
+                self.session.add(movement)
+
+                logger.info(
+                    f"    ✓ Created budget allocation (synced from AOPProjectYear):\n"
+                    f"      ID: {budget_alloc.id}\n"
+                    f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
+                    f"      Allocated: ₹{budget_alloc.allocated_amount:,.2f} "
+                    f"(from AOP: ₹{year_entity.allocated_amount or 0:,.2f} abs)\n"
+                    f"      Reserved: ₹{budget_alloc.reserved:,.2f} "
+                    f"(from AOP: ₹{year_entity.reserved_amount or 0:,.2f} abs)\n"
+                    f"      Available: ₹{budget_alloc.available_budget:,.2f}\n"
+                    f"      ✓ Created BudgetMovement record for audit trail"
+                )
+                return
 
         if existing:
             # Update existing allocation - SYNC from AOPProjectYear (source of truth)
             logger.info(f"    → Budget allocation already exists: {existing.id}")
-
-            # If row was found by natural key (not by aop_project_id), link it to this project
-            if existing.aop_project_id != project.id:
-                existing.aop_project_id = project.id
-                existing.entity_type = "Project"
-                existing.entity_id = project.id
-                existing.description = f"Budget for AOP Project: {project.name} ({project.project_no})"
 
             # Store before values for movement tracking
             before_total = existing.total_budget
@@ -1555,10 +1659,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             # Convert AOPProjectYear amounts (absolute rupees) to account currency units
             from core_platform.utils.currency_utils import to_display
-            currency_unit = existing.currency or "Lacs"
+            currency_code = existing.currency or "INR"
+            currency_unit = "LACS" if currency_code.upper() == "INR" else currency_code
 
-            # Sync allocated_amount and reserved from AOPProjectYear (source of truth)
-            # AOPProjectYear stores in absolute rupees, BudgetAllocation in account currency
+            total_budget = to_display(total_budget_abs, currency_unit)
             allocated_from_aop = to_display(
                 Decimal(str(year_entity.allocated_amount or 0)),
                 currency_unit
@@ -1568,11 +1672,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 currency_unit
             )
 
-            logger.info(f"      Current: total=₹{before_total:,.2f}, allocated=₹{before_allocated:,.2f}, reserved=₹{before_reserved:,.2f}")
+            logger.info(f"      Current: total={before_total:,.2f}, allocated={before_allocated:,.2f}, reserved={before_reserved:,.2f} (lacs)")
             logger.info(f"      AOPProjectYear: allocated=₹{year_entity.allocated_amount or 0:,.2f} (abs), reserved=₹{year_entity.reserved_amount or 0:,.2f} (abs)")
-            logger.info(f"      Syncing to: total=₹{total_budget:,.2f}, allocated=₹{allocated_from_aop:,.2f}, reserved=₹{reserved_from_aop:,.2f}")
+            logger.info(f"      Syncing to: total={total_budget:,.2f}, allocated={allocated_from_aop:,.2f}, reserved={reserved_from_aop:,.2f} (lacs)")
 
-            # Update BudgetAllocation to match AOPProjectYear
             existing.total_budget = total_budget
             existing.allocated_amount = allocated_from_aop  # Sync from AOPProjectYear
             existing.reserved = reserved_from_aop  # Sync from AOPProjectYear
@@ -1584,7 +1687,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 before_allocated != allocated_from_aop or
                 before_reserved != reserved_from_aop):
                 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-                from core_platform.services.finance.capex.budget.mixins import MovementContext
 
                 movement = CapExBudgetMovement(
                     id=uuid4(),
@@ -1617,106 +1719,84 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 logger.info(f"      ✓ Created BudgetMovement record for sync")
 
             logger.info(f"    ✓ Updated existing budget allocation (synced from AOPProjectYear)")
-        else:
-            # Create new budget allocation - SYNC from AOPProjectYear (source of truth)
-            # Convert AOPProjectYear amounts (absolute rupees) to account currency units
-            from core_platform.utils.currency_utils import to_display
-            currency_unit = project.currency or "Lacs"
 
-            # Sync allocated_amount and reserved from AOPProjectYear (source of truth)
-            allocated_from_aop = to_display(
-                Decimal(str(year_entity.allocated_amount or 0)),
-                currency_unit
-            )
-            reserved_from_aop = to_display(
-                Decimal(str(year_entity.reserved_amount or 0)),
-                currency_unit
-            )
+    async def _zero_budget_allocation_for_year(
+        self,
+        project: "AOPProject",
+        year_entity: "AOPProjectYear",
+        user_id: UUID,
+    ) -> None:
+        """
+        Zero out an existing BudgetAllocation when AOPProjectYear.planned becomes 0.
 
-            budget_alloc = BudgetAllocation(
-                account_id=project.account_id,
-                workspace_id=project.workspace_id,
-                department_id=project.department_id,
-                entity_type='Project',  # ← This is project-level budget
-                entity_id=project.id,   # ← Links to this project
-                fiscal_year=year_entity.fiscal_year,
-                budget_type='capex',
-                category='project_budget',
-                total_budget=total_budget,  # ← Historical: approved, Future: planned
-                allocated_amount=allocated_from_aop,  # ← Synced from AOPProjectYear
-                reserved=reserved_from_aop,  # ← Synced from AOPProjectYear
-                spent_amount=Decimal(0),
-                currency=currency_unit,
-                is_active=True,
-                aop_project_id=project.id,  # ← Links back to AOP project
-                description=f"Budget for AOP Project: {project.name} ({project.project_no})",
-                created_by=user_id,
-                updated_by=user_id
-            )
+        This handles the case where a project year's planned budget is zeroed
+        (e.g. budget_type changed to unbudgeted) but the BudgetAllocation still
+        has stale total_budget. If no BudgetAllocation exists, this is a no-op.
+        """
+        existing = await self._budget_repo.find_by_aop_project_and_year(
+            aop_project_id=project.id,
+            fiscal_year=year_entity.fiscal_year,
+        )
+        if not existing:
+            return
 
-            try:
-                async with self.session.begin_nested():
-                    self.session.add(budget_alloc)
-                    await self.session.flush()  # Ensure budget_alloc.id is set for audit
-            except IntegrityError as e:
-                logger.warning(
-                    "Budget allocation unique constraint conflict (dept/year): %s; "
-                    "project created without budget allocation record.",
-                    e,
-                )
-                return
+        if existing.total_budget == Decimal("0"):
+            return
 
-            try:
-                from core_platform.services.audit.entity_audit_writers import write_budget_allocation_audit
-                await write_budget_allocation_audit(
-                    session=self.session,
-                    allocation=budget_alloc,
-                    action="create",
-                    performed_by=user_id
-                )
-            except Exception as e:
-                logger.warning("Entity audit write failed (budget still created): %s", e, exc_info=True)
+        from core_platform.utils.currency_utils import to_display
 
-            # Create BudgetMovement record for audit trail
-            from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
-            movement = CapExBudgetMovement(
-                id=uuid4(),
-                account_id=project.account_id,
-                proposal_id=None,  # AOP creation, not proposal-driven
-                movement_type="sync_from_aop",
-                amount=Decimal(0),  # No amount change, just sync
-                currency=currency_unit,
-                budget_allocation_id=budget_alloc.id,
-                before_reserved=Decimal(0),
-                after_reserved=reserved_from_aop,
-                before_allocated=Decimal(0),
-                after_allocated=allocated_from_aop,
-                before_available=total_budget,
-                after_available=budget_alloc.available_budget,
-                fiscal_year=year_entity.fiscal_year,
-                performed_by=user_id,
-                performed_at=datetime.utcnow(),
-                reason=f"AOP creation: BudgetAllocation created from AOPProjectYear for {project.name} (FY{year_entity.fiscal_year})",
-                context={
-                    "before_total": "0",
-                    "after_total": str(total_budget),
-                    "aop_planned": str(year_entity.planned or 0),
-                    "aop_allocated_abs": str(year_entity.allocated_amount or 0),
-                    "aop_reserved_abs": str(year_entity.reserved_amount or 0),
-                    "sync_source": "AOPProjectYear",
-                }
-            )
-            self.session.add(movement)
+        currency_code = existing.currency or "INR"
+        currency_unit = "LACS" if currency_code.upper() == "INR" else currency_code
 
-            logger.info(
-                f"    ✓ Created budget allocation (synced from AOPProjectYear):\n"
-                f"      ID: {budget_alloc.id}\n"
-                f"      Total: ₹{budget_alloc.total_budget:,.2f}\n"
-                f"      Allocated: ₹{budget_alloc.allocated_amount:,.2f} (from AOP: ₹{year_entity.allocated_amount or 0:,.2f} abs)\n"
-                f"      Reserved: ₹{budget_alloc.reserved:,.2f} (from AOP: ₹{year_entity.reserved_amount or 0:,.2f} abs)\n"
-                f"      Available: ₹{budget_alloc.available_budget:,.2f}\n"
-                f"      ✓ Created BudgetMovement record for audit trail"
-            )
+        before_total = existing.total_budget
+        before_allocated = existing.allocated_amount
+        before_reserved = existing.reserved
+        before_available = existing.available_budget
+
+        allocated_from_aop = to_display(
+            Decimal(str(year_entity.allocated_amount or 0)), currency_unit
+        )
+        reserved_from_aop = to_display(
+            Decimal(str(year_entity.reserved_amount or 0)), currency_unit
+        )
+
+        existing.total_budget = Decimal("0")
+        existing.allocated_amount = allocated_from_aop
+        existing.reserved = reserved_from_aop
+        existing.updated_by = user_id
+        existing.updated_at = datetime.utcnow()
+
+        from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
+        movement = CapExBudgetMovement(
+            id=uuid4(),
+            account_id=project.account_id,
+            proposal_id=None,
+            movement_type="sync_from_aop",
+            amount=Decimal(0),
+            currency=currency_unit,
+            budget_allocation_id=existing.id,
+            before_reserved=before_reserved,
+            after_reserved=reserved_from_aop,
+            before_allocated=before_allocated,
+            after_allocated=allocated_from_aop,
+            before_available=before_available,
+            after_available=existing.available_budget,
+            fiscal_year=year_entity.fiscal_year,
+            performed_by=user_id,
+            performed_at=datetime.utcnow(),
+            reason=f"AOP sync: planned zeroed for {project.name} (FY{year_entity.fiscal_year})",
+            context={
+                "before_total": str(before_total),
+                "after_total": "0",
+                "sync_source": "AOPProjectYear",
+            },
+        )
+        self.session.add(movement)
+
+        logger.info(
+            f"    Zeroed BudgetAllocation {existing.id} for {project.name} "
+            f"FY{year_entity.fiscal_year} (planned=0)"
+        )
 
     async def get_project_with_details(
         self,
@@ -1825,16 +1905,16 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         "approved": float(year.approved),
                         "balance": float(year.balance),
                         "upload_unit": year.upload_unit if hasattr(year, 'upload_unit') else 'L',
-                        # 🆕 Enhancement 2: Available Budget
                         "available_budget": float(budget_alloc.available_budget) if budget_alloc else 0.0,
                         "allocated_amount": float(budget_alloc.allocated_amount) if budget_alloc else 0.0,
                         "reserved": float(budget_alloc.reserved) if budget_alloc else 0.0,
-                        # Display formats for UI
+                        # AOP year values are absolute rupees → use _format_inr
                         "planned_display": self._format_inr(Decimal(str(year.planned))),
                         "actuals_till_date_display": self._format_inr(Decimal(str(year.actuals_till_date))),
                         "likely_display": self._format_inr(Decimal(str(year.likely))),
                         "approved_display": self._format_inr(Decimal(str(year.approved))),
-                        "available_budget_display": self._format_inr(Decimal(str(budget_alloc.available_budget))) if budget_alloc else "₹0"
+                        # BudgetAllocation values are in display units (lacs)
+                        "available_budget_display": format_currency(float(budget_alloc.available_budget), "INR", value_is_display_unit=True) if budget_alloc else "₹0",
                     }
                     response["years"].append(year_data)
 
@@ -1853,11 +1933,11 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     "approved_budget": float(approved_budget),
                     "pending_budget": float(pending_budget),
                     "available_budget": float(available_budget),
-                    # Display formats
-                    "total_budget_display": self._format_inr(total_budget),
-                    "approved_budget_display": self._format_inr(approved_budget),
-                    "pending_budget_display": self._format_inr(pending_budget),
-                    "available_budget_display": self._format_inr(available_budget)
+                    # BudgetAllocation values are in display units (lacs)
+                    "total_budget_display": format_currency(float(total_budget), "INR", value_is_display_unit=True),
+                    "approved_budget_display": format_currency(float(approved_budget), "INR", value_is_display_unit=True),
+                    "pending_budget_display": format_currency(float(pending_budget), "INR", value_is_display_unit=True),
+                    "available_budget_display": format_currency(float(available_budget), "INR", value_is_display_unit=True),
                 }
 
             # 🆕 Enhancement 3: Linked Proposals

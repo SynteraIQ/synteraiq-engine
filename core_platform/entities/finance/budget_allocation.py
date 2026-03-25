@@ -8,7 +8,7 @@ from typing import Optional
 from uuid import UUID
 from decimal import Decimal
 from datetime import datetime
-from sqlalchemy import String, Numeric, ForeignKey, Index, UniqueConstraint, Boolean, Text, Integer
+from sqlalchemy import String, Numeric, ForeignKey, Index, Boolean, Text, Integer, text
 from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -119,8 +119,8 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         comment="Amount actually spent in account currency unit"
     )
 
-    # Currency (account's default currency unit, e.g., "Lacs", "Crores", "INR")
-    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    # Currency (account's default currency unit, e.g., "LACS", "CRORES", "INR", "USD")
+    currency: Mapped[str] = mapped_column(String(10), default="INR")
 
     # Status and Control
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -141,19 +141,26 @@ class BudgetAllocation(BaseEntity, StandardEntityMixin):
         viewonly=True
     )
 
-    # Indexes for performance
+    # Indexes: partial uniques match Alembic 20260325_ba_partial_uq (project vs dept-level)
     __table_args__ = (
-        # Unique constraint for budget allocation
-        UniqueConstraint(
+        Index(
+            "uq_budget_allocation_aop_project_fy",
+            "aop_project_id",
+            "fiscal_year",
+            unique=True,
+            postgresql_where=text("aop_project_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_budget_allocation_dept_natural",
             "account_id",
             "workspace_id",
             "fiscal_year",
             "department_id",
             "category",
             "budget_type",
-            name="uq_budget_allocation"
+            unique=True,
+            postgresql_where=text("aop_project_id IS NULL"),
         ),
-        # Performance indexes
         Index("ix_budget_fiscal", "account_id", "workspace_id", "fiscal_year"),
         Index("ix_budget_dept", "department_id", "fiscal_year"),
         Index("ix_budget_active", "is_active", "fiscal_year"),

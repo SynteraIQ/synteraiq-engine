@@ -757,25 +757,20 @@ class CapExProposalWorkflowLifecycleHandler:
         """
         Release budget from reserved when proposal is rejected/cancelled/failed.
 
+        Handles both budgeted and unbudgeted proposals:
+        - Budgeted: releases BudgetAllocation.reserved AND AOPProjectYear.reserved_amount
+        - Unbudgeted: releases BudgetAllocation.reserved only (no AOP year to update)
+
         Delegates to BudgetMutationService for consistent handling of
         reservations, audit movements, and AOP project adjustments.
         """
-        # ✅ Capture proposal.id BEFORE try block to avoid lazy-loading in exception handler
         proposal_id_str = str(proposal.id)
-
-        # Only for budgeted proposals with AOP project
-        if proposal.category != 'budgeted' or not proposal.aop_project_id:
-            logger.info(
-                f"Proposal {proposal_id_str} is not budgeted or has no AOP project | "
-                f"category: {proposal.category}, aop_project_id: {proposal.aop_project_id} | "
-                f"Skipping budget release"
-            )
-            return
 
         logger.info("=" * 80)
         logger.info(f"💸 RELEASING BUDGET ON REJECTION - Proposal {proposal_id_str}")
         logger.info("=" * 80)
         logger.info(f"  Reason: {reason}")
+        logger.info(f"  Category: {proposal.category}")
         logger.info(f"  Amount (proposal): ₹{proposal.amount:,.2f} {proposal.currency}")
 
         try:
@@ -790,13 +785,21 @@ class CapExProposalWorkflowLifecycleHandler:
 
             performer = proposal.updated_by or proposal.created_by
 
+            # Use get_current_fiscal_year() to match reservation/approval paths.
+            # Only pass aop_project_id/fiscal_year for budgeted proposals so that
+            # AOPProjectYear.reserved_amount is decremented on the correct row.
+            from core_platform.utils.fiscal_year import get_current_fiscal_year
+            fiscal_year_int = get_current_fiscal_year()
+
+            is_budgeted = (proposal.category == 'budgeted' and proposal.aop_project_id)
+
             await self.budget_mutation_service.release_proposal_budget(
                 proposal_id=proposal.id,
                 allocation_id=allocation.id,
                 released_by=performer,
                 reason=reason,
-                aop_project_id=proposal.aop_project_id,
-                fiscal_year=proposal.fiscal_year,
+                aop_project_id=proposal.aop_project_id if is_budgeted else None,
+                fiscal_year=fiscal_year_int if is_budgeted else None,
             )
 
             logger.info(
@@ -804,17 +807,16 @@ class CapExProposalWorkflowLifecycleHandler:
                 extra={
                     "proposal_id": proposal_id_str,
                     "allocation_id": str(allocation.id),
+                    "is_budgeted": is_budgeted,
                 },
             )
 
         except Exception:  # pragma: no cover - defensive logging
-            # ✅ Use captured string to avoid lazy-loading after potential session error
             logger.error(
                 "❌ Budget release failed",
                 extra={"proposal_id": proposal_id_str},
                 exc_info=True,
             )
-            # Don't re-raise - budget release failure shouldn't fail the workflow
 
         # Also release cross-util allocations if they exist
         await self._release_cross_util_allocations(proposal, reason)

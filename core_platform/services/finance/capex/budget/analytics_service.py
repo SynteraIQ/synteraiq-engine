@@ -10,7 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.utils.number_formatting import format_number
+from core_platform.utils.currency_utils import format_currency as _fmt_currency
+
+
+def _format_lacs(value, currency: str = "INR") -> str:
+    return _fmt_currency(value, currency, value_is_display_unit=True)
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 
 logger = logging.getLogger(__name__)
@@ -135,13 +139,13 @@ class BudgetAnalyticsService(BaseService):
                 year_summary = {
                     "fiscal_year": fiscal_year,
                     "total_budget": float(year_total_budget),
-                    "total_budget_display": format_number(year_total_budget),
+                    "total_budget_display": _format_lacs(year_total_budget),
                     "allocated": float(year_allocated),
-                    "allocated_display": format_number(year_allocated),
+                    "allocated_display": _format_lacs(year_allocated),
                     "reserved": float(year_reserved),
-                    "reserved_display": format_number(year_reserved),
+                    "reserved_display": _format_lacs(year_reserved),
                     "available": float(year_available),
-                    "available_display": format_number(year_available),
+                    "available_display": _format_lacs(year_available),
                     "utilization_percentage": round(utilization_percentage, 2),
                     "department_count": len(department_ids),
                     "project_count": len(project_ids),
@@ -180,13 +184,13 @@ class BudgetAnalyticsService(BaseService):
                 "fiscal_years": year_summaries,
                 "totals": {
                     "total_budget": float(overall_totals["total_budget"]),
-                    "total_budget_display": format_number(overall_totals["total_budget"]),
+                    "total_budget_display": _format_lacs(overall_totals["total_budget"]),
                     "allocated": float(overall_totals["allocated"]),
-                    "allocated_display": format_number(overall_totals["allocated"]),
+                    "allocated_display": _format_lacs(overall_totals["allocated"]),
                     "reserved": float(overall_totals["reserved"]),
-                    "reserved_display": format_number(overall_totals["reserved"]),
+                    "reserved_display": _format_lacs(overall_totals["reserved"]),
                     "available": float(overall_totals["available"]),
-                    "available_display": format_number(overall_totals["available"]),
+                    "available_display": _format_lacs(overall_totals["available"]),
                 },
                 "year_over_year_change": year_over_year_change,
                 "currency": "INR",
@@ -299,13 +303,13 @@ class BudgetAnalyticsService(BaseService):
                     "department_id": str(dept_id),
                     "department_name": dept_name,
                     "total_budget": float(total_budget),
-                    "total_budget_display": format_number(total_budget),
+                    "total_budget_display": _format_lacs(total_budget),
                     "allocated_amount": float(allocated),
-                    "allocated_display": format_number(allocated),
+                    "allocated_display": _format_lacs(allocated),
                     "reserved": float(reserved),
-                    "reserved_display": format_number(reserved),
+                    "reserved_display": _format_lacs(reserved),
                     "available_budget": float(available),
-                    "available_display": format_number(available),
+                    "available_display": _format_lacs(available),
                     "utilization_percentage": round(utilization, 2),
                     "allocation_count": dept_alloc.get("allocation_count", 1),
                 })
@@ -335,13 +339,13 @@ class BudgetAnalyticsService(BaseService):
                 "departments": departments,
                 "totals": {
                     "total_budget": float(total_budget_sum),
-                    "total_budget_display": format_number(total_budget_sum),
+                    "total_budget_display": _format_lacs(total_budget_sum),
                     "allocated": float(total_allocated_sum),
-                    "allocated_display": format_number(total_allocated_sum),
+                    "allocated_display": _format_lacs(total_allocated_sum),
                     "reserved": float(total_reserved_sum),
-                    "reserved_display": format_number(total_reserved_sum),
+                    "reserved_display": _format_lacs(total_reserved_sum),
                     "available": float(total_available_sum),
-                    "available_display": format_number(total_available_sum),
+                    "available_display": _format_lacs(total_available_sum),
                 },
                 "department_count": len(departments),
                 "currency": "INR",
@@ -453,9 +457,9 @@ class BudgetAnalyticsService(BaseService):
                     "entity_type": entity_type,
                     "metric": metric,
                     "value": float(metric_value),
-                    "value_display": format_number(metric_value) if metric != "utilization" else f"{metric_value:.2f}%",
+                    "value_display": _format_lacs(metric_value) if metric != "utilization" else f"{metric_value:.2f}%",
                     "total_budget": float(item["total_budget"]),
-                    "total_budget_display": format_number(item["total_budget"]),
+                    "total_budget_display": _format_lacs(item["total_budget"]),
                 })
 
             # Sort by metric value, with total_budget as secondary sort
@@ -549,11 +553,11 @@ class BudgetAnalyticsService(BaseService):
                 categories.append({
                     "category": category_alloc["category"],
                     "total_budget": float(total_budget),
-                    "total_budget_display": format_number(total_budget),
+                    "total_budget_display": _format_lacs(total_budget),
                     "allocated": float(allocated),
-                    "allocated_display": format_number(allocated),
+                    "allocated_display": _format_lacs(allocated),
                     "available": float(available),
-                    "available_display": format_number(available),
+                    "available_display": _format_lacs(available),
                 })
 
                 total_budget_sum += total_budget
@@ -581,7 +585,7 @@ class BudgetAnalyticsService(BaseService):
                 "categories": categories,
                 "chart_data": chart_data,
                 "total_budget": float(total_budget_sum),
-                "total_budget_display": format_number(total_budget_sum),
+                "total_budget_display": _format_lacs(total_budget_sum),
                 "category_count": len(categories),
                 "currency": "INR",
             }
@@ -689,15 +693,15 @@ class BudgetAnalyticsService(BaseService):
 
             result_data = {
                 "total_budget": float(total_budget),
-                "total_budget_display": format_number(total_budget),
+                "total_budget_display": _format_lacs(total_budget),
                 "allocated": float(total_allocated),
-                "allocated_display": format_number(total_allocated),
+                "allocated_display": _format_lacs(total_allocated),
                 "allocated_percentage": round(allocated_percentage, 2),
                 "reserved": float(total_reserved),
-                "reserved_display": format_number(total_reserved),
+                "reserved_display": _format_lacs(total_reserved),
                 "reserved_percentage": round(reserved_percentage, 2),
                 "available": float(total_available),
-                "available_display": format_number(total_available),
+                "available_display": _format_lacs(total_available),
                 "available_percentage": round(available_percentage, 2),
                 "chart_data": chart_data,
                 "currency": "INR",

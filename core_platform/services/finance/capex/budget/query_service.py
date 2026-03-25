@@ -11,9 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
-from core_platform.utils.number_formatting import format_number
 from core_platform.utils.fiscal_year import get_current_fiscal_year
-from core_platform.utils.currency_utils import to_absolute
+from core_platform.utils.currency_utils import to_display, format_currency
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
@@ -26,19 +25,9 @@ from core_platform.exceptions import ResourceNotFoundException
 logger = logging.getLogger(__name__)
 
 
-def _format_display_unit_amount(value: Decimal, currency: str = "INR") -> str:
-    """Convert amount from display unit to absolute and format for display.
-
-    For INR, amounts are stored in Lakhs. For other currencies, amounts are absolute.
-    Used for allocated/reserved which are stored in display units.
-    """
-    if currency.upper() == "INR":
-        # INR amounts are stored in Lakhs
-        absolute_value = to_absolute(value, "LACS")
-    else:
-        # Other currencies store absolute values
-        absolute_value = value
-    return format_number(absolute_value, "indian")
+def _format_lacs(value: Decimal, currency: str = "INR") -> str:
+    """Format a value already in display units (lacs for INR) for display."""
+    return format_currency(value, currency, value_is_display_unit=True)
 
 
 @dataclass
@@ -193,10 +182,10 @@ class BudgetQueryService(BaseService):
                 "allocated": float(allocation.allocated_amount),
                 "reserved": float(allocation.reserved),
                 "available": float(allocation.available_budget),
-                "budget_display": format_number(allocation.total_budget, "indian"),
-                "allocated_display": _format_display_unit_amount(allocation.allocated_amount, allocation.currency or "INR"),
-                "reserved_display": _format_display_unit_amount(allocation.reserved, allocation.currency or "INR"),
-                "available_display": format_number(allocation.available_budget, "indian"),
+                "budget_display": _format_lacs(allocation.total_budget, allocation.currency or "INR"),
+                "allocated_display": _format_lacs(allocation.allocated_amount, allocation.currency or "INR"),
+                "reserved_display": _format_lacs(allocation.reserved, allocation.currency or "INR"),
+                "available_display": _format_lacs(allocation.available_budget, allocation.currency or "INR"),
             }
 
         # Calculate grand totals for summary (all years combined)
@@ -240,10 +229,10 @@ class BudgetQueryService(BaseService):
                 "total_allocated": float(data["total_allocated"]),
                 "total_reserved": float(data["total_reserved"]),
                 "total_available": float(data["total_available"]),
-                "total_budget_display": format_number(data["total_budget"], "indian"),
-                "total_allocated_display": _format_display_unit_amount(data["total_allocated"]),
-                "total_reserved_display": _format_display_unit_amount(data["total_reserved"]),
-                "total_available_display": format_number(data["total_available"], "indian"),
+                "total_budget_display": _format_lacs(data["total_budget"]),
+                "total_allocated_display": _format_lacs(data["total_allocated"]),
+                "total_reserved_display": _format_lacs(data["total_reserved"]),
+                "total_available_display": _format_lacs(data["total_available"]),
                 # Per-year breakdown
                 "years": data["years"],
             })
@@ -256,10 +245,10 @@ class BudgetQueryService(BaseService):
                 "total_allocated": float(totals["allocated"]),
                 "total_reserved": float(totals["reserved"]),
                 "total_available": float(totals["available"]),
-                "total_budget_display": format_number(totals["budget"], "indian"),
-                "total_allocated_display": _format_display_unit_amount(totals["allocated"]),
-                "total_reserved_display": _format_display_unit_amount(totals["reserved"]),
-                "total_available_display": format_number(totals["available"], "indian"),
+                "total_budget_display": _format_lacs(totals["budget"]),
+                "total_allocated_display": _format_lacs(totals["allocated"]),
+                "total_reserved_display": _format_lacs(totals["reserved"]),
+                "total_available_display": _format_lacs(totals["available"]),
             }
 
         # Sort
@@ -292,10 +281,10 @@ class BudgetQueryService(BaseService):
                     "total_allocated": float(grand_total_allocated),
                     "total_reserved": float(grand_total_reserved),
                     "total_available": float(grand_total_available),
-                    "total_budget_display": format_number(grand_total_budget, "indian"),
-                    "total_allocated_display": _format_display_unit_amount(grand_total_allocated),
-                    "total_reserved_display": _format_display_unit_amount(grand_total_reserved),
-                    "total_available_display": format_number(grand_total_available, "indian"),
+                    "total_budget_display": _format_lacs(grand_total_budget),
+                    "total_allocated_display": _format_lacs(grand_total_allocated),
+                    "total_reserved_display": _format_lacs(grand_total_reserved),
+                    "total_available_display": _format_lacs(grand_total_available),
                     # Per-FY breakdown for summary cards
                     "by_fiscal_year": summary_by_fiscal_year,
                 },
@@ -347,10 +336,10 @@ class BudgetQueryService(BaseService):
                     "reserved": float(allocation.reserved),
                     "available_budget": float(allocation.available_budget),
                     "currency": allocation.currency or "INR",
-                    "total_display": format_number(allocation.total_budget, "indian"),
-                    "allocated_display": _format_display_unit_amount(allocation.allocated_amount, allocation.currency or "INR"),
-                    "reserved_display": _format_display_unit_amount(allocation.reserved, allocation.currency or "INR"),
-                    "available_display": format_number(allocation.available_budget, "indian"),
+                    "total_display": _format_lacs(allocation.total_budget, allocation.currency or "INR"),
+                    "allocated_display": _format_lacs(allocation.allocated_amount, allocation.currency or "INR"),
+                    "reserved_display": _format_lacs(allocation.reserved, allocation.currency or "INR"),
+                    "available_display": _format_lacs(allocation.available_budget, allocation.currency or "INR"),
                     "allocated_percent": (
                         float(allocation.allocated_amount) / float(allocation.total_budget) * 100
                         if allocation.total_budget > 0
@@ -379,10 +368,10 @@ class BudgetQueryService(BaseService):
                     "total_allocated": float(total_allocated),
                     "total_reserved": float(total_reserved),
                     "total_available": float(total_available),
-                    "total_budget_display": format_number(total_budget, "indian"),
-                    "total_allocated_display": _format_display_unit_amount(total_allocated),
-                    "total_reserved_display": _format_display_unit_amount(total_reserved),
-                    "total_available_display": format_number(total_available, "indian"),
+                    "total_budget_display": _format_lacs(total_budget),
+                    "total_allocated_display": _format_lacs(total_allocated),
+                    "total_reserved_display": _format_lacs(total_reserved),
+                    "total_available_display": _format_lacs(total_available),
                 },
             },
         )
@@ -603,11 +592,9 @@ class BudgetQueryService(BaseService):
             shortfall = max(Decimal("0"), amount - available_budget)
             has_sufficient = shortfall == 0
 
-            # Format display values using backend formatter (no UI formatting needed)
-            # Pass Decimal directly to preserve precision - format_number now handles Decimal
-            required_display = format_number(amount, "indian")
-            available_display = format_number(available_budget, "indian")
-            shortfall_display = format_number(shortfall, "indian")
+            required_display = _format_lacs(amount)
+            available_display = _format_lacs(available_budget)
+            shortfall_display = _format_lacs(shortfall)
 
             return ServiceResult.success_result(
                 message="Budget check completed",
@@ -815,12 +802,13 @@ class BudgetQueryService(BaseService):
         """
         Calculate available budget for a department from AOPProjectYear (source of truth).
         Available = planned - allocated - reserved (excludes actuals).
+        Returns value in lacs (display unit).
         """
-        available_budget = await self._aop_year_repo.sum_available_budget(
+        available_budget_abs = await self._aop_year_repo.sum_available_budget(
             department_id=department_id,
             fiscal_year=fiscal_year,
         )
-        return Decimal(str(available_budget))
+        return to_display(Decimal(str(available_budget_abs)), "LACS")
 
     async def _calculate_project_budget_from_aop(
         self,
@@ -831,6 +819,7 @@ class BudgetQueryService(BaseService):
         """
         Calculate available budget for a specific project from AOPProjectYear (source of truth).
         Available = planned - allocated - reserved (excludes actuals).
+        Returns value in lacs (display unit).
         """
         aop_year = await self._aop_year_repo.find_by_project_and_year(
             project_id=aop_project_id,
@@ -838,11 +827,9 @@ class BudgetQueryService(BaseService):
         )
 
         if not aop_year:
-            # Project not found or no budget allocated for this fiscal year
             return Decimal('0')
 
-        # Use the available_amount property which calculates: planned - allocated - reserved
-        return aop_year.available_amount
+        return to_display(aop_year.available_amount, "LACS")
 
     async def get_project_budget_info(
         self,
@@ -959,15 +946,15 @@ class BudgetQueryService(BaseService):
         Returns:
             Dict with project budget information
         """
-        # Calculate total budget from all years
-        total_budget = Decimal('0')
+        # Calculate total budget from all years (AOPProjectYear stores absolute rupees)
+        total_budget_abs = Decimal('0')
         if project.years:
-            total_budget = sum(
+            total_budget_abs = sum(
                 Decimal(str(year.planned or 0))
                 for year in project.years
             )
+        total_budget_lacs = to_display(total_budget_abs, "LACS")
 
-        # Get current fiscal year data
         current_year_data = None
         if project.years:
             current_year = next(
@@ -976,44 +963,50 @@ class BudgetQueryService(BaseService):
             )
 
             if current_year:
-                planned = Decimal(str(current_year.planned or 0))
-                allocated = Decimal(str(current_year.allocated_amount or 0))
-                reserved = Decimal(str(current_year.reserved_amount or 0))
-                available = planned - allocated - reserved
-                committed = allocated + reserved  # Total committed = allocated + reserved
+                planned_abs = Decimal(str(current_year.planned or 0))
+                allocated_abs = Decimal(str(current_year.allocated_amount or 0))
+                reserved_abs = Decimal(str(current_year.reserved_amount or 0))
+                available_abs = planned_abs - allocated_abs - reserved_abs
+                committed_abs = allocated_abs + reserved_abs
+
+                planned = to_display(planned_abs, "LACS")
+                allocated = to_display(allocated_abs, "LACS")
+                reserved = to_display(reserved_abs, "LACS")
+                available = to_display(available_abs, "LACS")
+                committed = to_display(committed_abs, "LACS")
 
                 current_year_data = {
                     "planned": float(planned),
-                    "planned_display": format_number(planned, "indian"),
+                    "planned_display": _format_lacs(planned),
                     "available": float(available),
-                    "available_display": format_number(available, "indian"),
+                    "available_display": _format_lacs(available),
                     "allocated": float(allocated),
-                    "allocated_display": format_number(allocated, "indian"),
+                    "allocated_display": _format_lacs(allocated),
                     "reserved": float(reserved),
-                    "reserved_display": format_number(reserved, "indian"),
+                    "reserved_display": _format_lacs(reserved),
                     "committed": float(committed),
-                    "committed_display": format_number(committed, "indian"),
+                    "committed_display": _format_lacs(committed),
                 }
 
-        # If no current year data, return zeros
         if not current_year_data:
+            zero = _format_lacs(Decimal('0'))
             current_year_data = {
                 "planned": 0.0,
-                "planned_display": format_number(Decimal('0'), "indian"),
+                "planned_display": zero,
                 "available": 0.0,
-                "available_display": format_number(Decimal('0'), "indian"),
+                "available_display": zero,
                 "allocated": 0.0,
-                "allocated_display": format_number(Decimal('0'), "indian"),
+                "allocated_display": zero,
                 "reserved": 0.0,
-                "reserved_display": format_number(Decimal('0'), "indian"),
+                "reserved_display": zero,
                 "committed": 0.0,
-                "committed_display": format_number(Decimal('0'), "indian"),
+                "committed_display": zero,
             }
 
         return {
             "project_id": str(project.id),
-            "total_budget": float(total_budget),
-            "total_budget_display": format_number(total_budget, "indian"),
+            "total_budget": float(total_budget_lacs),
+            "total_budget_display": _format_lacs(total_budget_lacs),
             "current_fiscal_year": fiscal_year,
             "current_year": current_year_data
         }

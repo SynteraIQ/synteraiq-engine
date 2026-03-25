@@ -24,6 +24,7 @@ from api_gateway.dependencies.service_handler import ServiceHandler
 from core_platform.services.core.user_context_service import UserContextService
 from core_platform.services.finance.capex import BudgetQueryService, AOPProjectService
 from core_platform.utils.fiscal_year import get_current_fiscal_year
+from core_platform.utils.currency_utils import to_display, format_currency
 from core_platform.exceptions.business import ValidationException
 
 logger = logging.getLogger(__name__)
@@ -41,7 +42,10 @@ async def check_budget_availability(
     playbook_slug: str,
     department_id: UUID = Query(..., description="Department ID"),
     fiscal_year: Optional[int] = Query(None, description="Fiscal year (defaults to current fiscal year)"),
-    amount: float = Query(..., description="Required amount"),
+    amount: float = Query(
+        ...,
+        description="Required amount in lakhs (same unit as proposal.amount / AOP display for INR)",
+    ),
     aop_project_id: Optional[UUID] = Query(None, description="Optional AOP project ID for project-specific budget check"),
     # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
@@ -500,9 +504,10 @@ async def get_projects_with_available_budget_grouped(
         dept_name = first_project.get('department_name', 'Unknown')
         dept_code = first_project.get('department_code', '')
 
-        # Calculate total available for department
+        # Calculate total available for department (values are absolute rupees from AOPProjectYear)
         total_available = sum(p.get('available_budget', 0) for p in dept_projects)
-        total_available_display = f"{current_user.currency_symbol}{total_available:,.1f}L"
+        total_available_lacs = float(to_display(Decimal(str(total_available)), "LACS"))
+        total_available_display = format_currency(total_available_lacs, "INR", value_is_display_unit=True)
 
         departments.append({
             "id": dept_id,

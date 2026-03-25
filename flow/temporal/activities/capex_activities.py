@@ -105,16 +105,13 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
             superseded_count = 0
             for existing in existing_allocations:
                 if existing.status in ['pending', 'approved']:
-                    # Release budget reservation before superseding
                     try:
-                        if existing.donor_project_id:  # ✅ Correct field name
-                            await budget_mutation_service.release_budget_reservation(
-                                project_id=existing.donor_project_id,
-                                amount=existing.allocated_amount,
-                                fiscal_year=fiscal_year,
-                                reference_type="cross_utilization",
-                                reference_id=cross_util_request_id,
-                                department_id=existing.donor_department_id
+                        if existing.donor_budget_id:
+                            await budget_mutation_service.release_cross_util_allocation(
+                                allocation_id=existing.id,
+                                donor_allocation_id=existing.donor_budget_id,
+                                released_by=allocated_by,
+                                reason=f"Superseded by re-approval for request {cross_util_request_id}",
                             )
                             logger.info(
                                 f"  🔄 Released reservation: {existing.allocated_amount:,.2f} rupees "
@@ -313,21 +310,19 @@ async def save_cross_util_allocations(params: Dict[str, Any]) -> Dict[str, Any]:
                 allocations_created.append(created)
                 total_allocated_rupees += amount_rupees
 
-                # Reserve budget for this allocation (expects absolute rupees)
                 try:
-                    await budget_mutation_service.reserve_budget(
-                        project_id=project_id,
-                        amount=amount_rupees,
-                        fiscal_year=fiscal_year,
-                        reference_type="cross_utilization",
-                        reference_id=cross_util_request_id,
-                        department_id=department_id
+                    amount_lacs = to_display(amount_rupees, proposal_currency)
+                    await budget_mutation_service.reserve_cross_util_allocation(
+                        allocation_id=created.id,
+                        donor_allocation_id=budget_alloc.id,
+                        amount=amount_lacs,
+                        reserved_by=allocated_by,
+                        notes=f"Cross-utilization from project {project.name}",
+                        cross_util_request_id=cross_util_request_id,
                     )
-                    amount_display = to_display(amount_rupees, proposal_currency)
-                    logger.info(f"  ✅ Reserved {amount_rupees:,.2f} rupees ({amount_display} {proposal_currency}) from project {project.name}")
+                    logger.info(f"  ✅ Reserved {amount_rupees:,.2f} rupees ({amount_lacs} {proposal_currency}) from project {project.name}")
                 except Exception as e:
                     logger.error(f"  ❌ Failed to reserve budget for project {project.name}: {e}")
-                    # Continue with other allocations even if one fails
                     continue
 
             # Calculate remaining shortfall (both in absolute rupees)

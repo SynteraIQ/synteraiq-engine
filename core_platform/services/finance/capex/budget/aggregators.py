@@ -5,7 +5,12 @@ from typing import Any, Dict, List
 from collections import defaultdict
 
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
-from core_platform.utils.number_formatting import format_number
+from core_platform.utils.currency_utils import format_currency
+
+
+def _format_lacs(value: Any, currency: str = "INR") -> str:
+    """Format a value already in display units (lacs for INR) for display."""
+    return format_currency(value, currency, value_is_display_unit=True)
 
 
 class BudgetAggregator:
@@ -70,13 +75,13 @@ class BudgetAggregator:
                 "department_id": dept_data["department_id"],
                 "department_name": dept_data["department_name"],
                 "total_budget": float(total_budget),
-                "total_budget_display": format_number(total_budget, currency=currency),
+                "total_budget_display": _format_lacs(total_budget, currency=currency),
                 "allocated_amount": float(allocated),
-                "allocated_display": format_number(allocated, currency=currency),
+                "allocated_display": _format_lacs(allocated, currency=currency),
                 "reserved": float(dept_data["reserved"]),
-                "reserved_display": format_number(dept_data["reserved"], currency=currency),
+                "reserved_display": _format_lacs(dept_data["reserved"], currency=currency),
                 "available_budget": float(dept_data["available_budget"]),
-                "available_display": format_number(dept_data["available_budget"], currency=currency),
+                "available_display": _format_lacs(dept_data["available_budget"], currency=currency),
                 "utilization_percentage": round(utilization, 2),
                 "allocation_count": dept_data["allocation_count"],
             })
@@ -128,13 +133,13 @@ class BudgetAggregator:
             categories.append({
                 "category": category_name,
                 "total_budget": float(total_budget),
-                "total_budget_display": format_number(total_budget, currency=currency),
+                "total_budget_display": _format_lacs(total_budget, currency=currency),
                 "allocated": float(cat_data["allocated_amount"]),
-                "allocated_display": format_number(cat_data["allocated_amount"], currency=currency),
+                "allocated_display": _format_lacs(cat_data["allocated_amount"], currency=currency),
                 "reserved": float(cat_data["reserved"]),
-                "reserved_display": format_number(cat_data["reserved"], currency=currency),
+                "reserved_display": _format_lacs(cat_data["reserved"], currency=currency),
                 "available": float(cat_data["available_budget"]),
-                "available_display": format_number(cat_data["available_budget"], currency=currency),
+                "available_display": _format_lacs(cat_data["available_budget"], currency=currency),
             })
 
         # Sort by total budget descending
@@ -195,13 +200,13 @@ class BudgetAggregator:
             fiscal_years.append({
                 "fiscal_year": year,
                 "total_budget": float(total_budget),
-                "total_budget_display": format_number(total_budget, currency=currency),
+                "total_budget_display": _format_lacs(total_budget, currency=currency),
                 "allocated": float(allocated),
-                "allocated_display": format_number(allocated, currency=currency),
+                "allocated_display": _format_lacs(allocated, currency=currency),
                 "reserved": float(year_data["reserved"]),
-                "reserved_display": format_number(year_data["reserved"], currency=currency),
+                "reserved_display": _format_lacs(year_data["reserved"], currency=currency),
                 "available": float(year_data["available_budget"]),
-                "available_display": format_number(year_data["available_budget"], currency=currency),
+                "available_display": _format_lacs(year_data["available_budget"], currency=currency),
                 "utilization_percentage": round(utilization, 2),
                 "department_count": len(year_data["department_ids"]),
                 "project_count": len(year_data["project_ids"]),
@@ -238,13 +243,13 @@ class BudgetAggregator:
 
         return {
             "total_budget": float(total_budget),
-            "total_budget_display": format_number(total_budget, currency=currency),
+            "total_budget_display": _format_lacs(total_budget, currency=currency),
             "total_allocated": float(total_allocated),
-            "total_allocated_display": format_number(total_allocated, currency=currency),
+            "total_allocated_display": _format_lacs(total_allocated, currency=currency),
             "total_reserved": float(total_reserved),
-            "total_reserved_display": format_number(total_reserved, currency=currency),
+            "total_reserved_display": _format_lacs(total_reserved, currency=currency),
             "total_available": float(total_available),
-            "total_available_display": format_number(total_available, currency=currency),
+            "total_available_display": _format_lacs(total_available, currency=currency),
             "currency": currency,
         }
 

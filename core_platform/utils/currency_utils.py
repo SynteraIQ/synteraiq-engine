@@ -61,13 +61,10 @@ def format_currency(
     currency: str = "INR",
     *,
     value_is_display_unit: bool = True,
-    decimals: int = 1,
+    decimals: int = 2,
 ) -> str:
     """
-    Format currency for display with optional Lakhs/Crores abbreviations.
-
-    When value_is_display_unit=True for INR, formats with L/Cr suffix based on magnitude
-    to maintain consistency across all values.
+    Format currency for display, always in Lacs for INR.
     """
     if amount is None:
         symbol = get_currency_symbol(currency)
@@ -81,18 +78,9 @@ def format_currency(
 
     symbol = get_currency_symbol(currency)
 
-    # For INR with display units (Lakhs), use intelligent unit formatting
     if value_is_display_unit and currency.upper() == "INR":
-        # amount is in Lakhs
-        # If >= 100 Lakhs (1 Crore), show in Crores
-        if abs(amount) >= 100:
-            crores_value = amount / 100
-            formatted_value = f"{crores_value:,.{decimals}f}"
-            return f"{symbol}{formatted_value}Cr"
-        else:
-            # Show in Lakhs (including very small values like 0.00001L)
-            formatted_value = f"{amount:,.{decimals}f}"
-            return f"{symbol}{formatted_value}L"
+        formatted_value = f"{amount:,.{decimals}f}"
+        return f"{symbol}{formatted_value}L"
 
     # For absolute values or non-INR, use threshold-based formatting
     return format_amount_with_unit(

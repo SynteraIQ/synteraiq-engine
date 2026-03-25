@@ -315,7 +315,7 @@ class BaseDisplayMapper:
             amount,
             currency,
             value_is_display_unit=value_is_display_unit,
-            decimals=1,
+            decimals=2,
         )
 
     @staticmethod

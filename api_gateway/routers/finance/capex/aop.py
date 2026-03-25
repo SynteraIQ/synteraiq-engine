@@ -156,6 +156,7 @@ async def list_projects(
             method_name="list_projects",
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,
+            playbook_id=ctx.playbook_id,
             search=search_term,
             department_id=effective_dept_id,
             department_ids=effective_dept_ids,
@@ -322,12 +323,12 @@ async def export_projects(
     try:
         logger.info(f"Exporting AOP projects: playbook={playbook_slug}, search={search_term}")
 
-        # Fetch ALL projects (no pagination)
         result = await handler.execute_service(
             service_class=AOPProjectService,
             method_name="list_projects",
             account_id=current_user.account_id,
             workspace_id=ctx.workspace_id,
+            playbook_id=ctx.playbook_id,
             search=search_term,
             department_id=department_id,
             status=status,

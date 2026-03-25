@@ -864,6 +864,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 old_amount=old_amount,  # In account currency unit
                 new_amount=new_amount,  # In account currency unit
                 adjusted_by=updated_by,
+                aop_project_id=proposal.aop_project_id,
+                fiscal_year=fiscal_year_int,
                 notes=(
                     f"Proposal {proposal.proposal_no or proposal.id} amount updated"
                 ),
