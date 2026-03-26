@@ -190,6 +190,8 @@ class CapExWorkflowResolutionService:
         proposal_conditions = {
             "amount": float(proposal.amount),  # In account currency unit (same as matrix storage)
             "category": proposal.category,
+            # Legacy matrices use is_budgeted instead of category
+            "is_budgeted": proposal.category == "budgeted",
             "requires_cross_util": is_cross_util,
         }
 

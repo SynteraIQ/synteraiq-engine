@@ -109,8 +109,7 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         Both matrix_conditions and proposal_conditions use the same currency unit.
         The currency unit is determined by account settings (typically Lacs, Crores, etc.).
 
-        OPTIMIZATION: Checks most discriminating condition (is_budgeted) FIRST
-        to fail fast and avoid unnecessary amount range checks.
+        Order: cross-util constraint (if any), category / legacy is_budgeted, then amount and other keys.
 
         Args:
             matrix_conditions: Conditions from ApprovalMatrix (amounts in account currency unit)
@@ -122,22 +121,31 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
         import logging
         logger = logging.getLogger(__name__)
 
-        # STEP 1: Filter by requires_cross_util FIRST (before category)
-        # Default matrix's requires_cross_util to False if not specified (assume regular proposal matrices)
-        # This ensures regular budgeted matrices only match regular proposals, not cross-util
-        matrix_requires_cross = matrix_conditions.get("requires_cross_util", False)
+        # STEP 1: Cross-util filter (only when matrix explicitly targets cross-util flows)
+        #
+        # Legacy/UI used to always persist requires_cross_util: false. That must NOT exclude
+        # cross-util proposals from generic 0–10L-style chains. Semantics:
+        # - Missing or False on matrix: wildcard (matches cross-util and non–cross-util)
+        # - True on matrix: matrix applies only when the proposal uses cross-utilization
+        matrix_requires_cross = matrix_conditions.get("requires_cross_util")
         proposal_requires_cross = proposal_conditions.get("requires_cross_util", False)
 
-        if proposal_requires_cross != matrix_requires_cross:
+        if matrix_requires_cross is True:
+            if not proposal_requires_cross:
+                logger.info(
+                    "  ❌ requires_cross_util: matrix is cross-util-only but proposal is not "
+                    "[FAST FAIL - CROSS-UTIL FILTER]"
+                )
+                return False
             logger.info(
-                f"  ❌ requires_cross_util: proposal={proposal_requires_cross} != matrix={matrix_requires_cross} "
-                f"[FAST FAIL - CROSS-UTIL FILTER]"
+                "  ✅ requires_cross_util: cross-util-only matrix matches cross-util proposal "
+                "[CROSS-UTIL FILTER PASSED]"
             )
-            return False
-        logger.info(
-            f"  ✅ requires_cross_util: proposal={proposal_requires_cross} == matrix={matrix_requires_cross} "
-            f"[CROSS-UTIL FILTER PASSED]"
-        )
+        else:
+            logger.info(
+                f"  ✅ requires_cross_util: matrix is generic (matrix_flag={matrix_requires_cross!r}) "
+                f"[CROSS-UTIL FILTER SKIPPED]"
+            )
 
         # STEP 2: Check category (after cross-util filter)
         if "category" in matrix_conditions:
