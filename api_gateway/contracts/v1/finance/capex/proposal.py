@@ -328,7 +328,7 @@ class CreateProposalRequest(BaseRequest):
             raise ValueError("AOP project ID is required for budgeted proposals. Either provide aop_project_id or change category to 'unbudgeted'")
 
         if self.category == "unbudgeted":
-            # Phase 1: Unbudgeted proposals must link to an unbudgeted AOP project (planned=0)
+            # Phase 1: Unbudgeted proposals must link to an unbudgeted AOP project
             if not self.aop_project_id:
                 logger.error(f"[VALIDATOR] category_and_aop - FAILED: Unbudgeted proposal requires AOP project ID (unbudgeted project)")
                 raise ValueError("AOP project is required for unbudgeted proposals. Create an unbudgeted project first, then select it here.")

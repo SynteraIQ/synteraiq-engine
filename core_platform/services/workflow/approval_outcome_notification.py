@@ -2,17 +2,20 @@
 Helpers for approval outcome notifications (decision + timeout).
 
 Used from persistence paths (e.g. update_step_status_activity) and thin Temporal
-activity wrappers so submitter notifications stay DB-backed and aligned with
-committed workflow state.
+activity wrappers so notifications stay DB-backed and aligned with committed
+workflow state. Sends submitter-centric copy to the initiator and neutral FYI
+copy to users involved in prior approval steps (chain n-1).
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from core_platform.entities.workflow import ApprovalRequest
 
 from core_platform.entities.core.notification_types import NotificationType
 from core_platform.entities.workflow import WorkflowRun
@@ -107,6 +110,142 @@ def build_timeout_subject_and_message(entity_type: str, entity_id: Optional[str]
 No decision was made within the allowed timeframe.
 
 Please contact the approvers or resubmit your request."""
+    return subject, message
+
+
+def _user_uuids_from_assigned_to(assigned_to: Optional[Sequence[str]]) -> List[UUID]:
+    out: List[UUID] = []
+    if not assigned_to:
+        return out
+    for raw in assigned_to:
+        try:
+            out.append(UUID(str(raw).strip()))
+        except (ValueError, TypeError):
+            logger.debug(
+                f"[approval_notify.stakeholders] skip assigned_to entry (not a user UUID): {raw!r}",
+            )
+    return out
+
+
+def _user_ids_from_prior_approval_rows(prior_rows: Sequence[ApprovalRequest]) -> List[UUID]:
+    seen: set[UUID] = set()
+    ordered: List[UUID] = []
+    for ar in prior_rows:
+        if ar.decided_by and ar.decided_by not in seen:
+            seen.add(ar.decided_by)
+            ordered.append(ar.decided_by)
+        for uid in _user_uuids_from_assigned_to(ar.assigned_to):
+            if uid not in seen:
+                seen.add(uid)
+                ordered.append(uid)
+    return ordered
+
+
+async def collect_prior_stakeholder_user_ids(
+    session: AsyncSession,
+    workflow_run_id: UUID,
+    current_step_id: str,
+    *,
+    exclude_user_id: Optional[UUID] = None,
+) -> List[UUID]:
+    """
+    User IDs involved in approval steps before the current step (sequence n-1).
+
+    Uses approval_requests ordered by sequence_number. If no row matches
+    current_step_id, returns an empty list and logs a warning.
+    """
+    from core_platform.repositories.workflow import ApprovalRequestRepository
+
+    ar_repo = ApprovalRequestRepository(session)
+    chain = await ar_repo.get_approval_chain(workflow_run_id)
+    current_ar: Optional[ApprovalRequest] = None
+    for ar in chain:
+        if ar.step_id == current_step_id:
+            current_ar = ar
+            break
+    if not current_ar:
+        logger.warning(
+            f"[approval_notify.stakeholders] no_approval_request_for_step "
+            f"workflow_run_id={workflow_run_id} step_id={current_step_id} chain_len={len(chain)}",
+            extra=_nx(workflow_run_id, step_id=current_step_id, phase="stakeholders_skip"),
+        )
+        return []
+
+    prior = [ar for ar in chain if ar.sequence_number < current_ar.sequence_number]
+    ids = _user_ids_from_prior_approval_rows(prior)
+    if exclude_user_id:
+        ids = [u for u in ids if u != exclude_user_id]
+    return ids
+
+
+def build_stakeholder_decision_subject_and_message(
+    decision: str,
+    proposal_label: str,
+    step_id: str,
+    decided_by: str,
+    comment: str,
+) -> Tuple[str, str]:
+    """Neutral FYI copy for prior-step stakeholders (not submitter-centric)."""
+    comment_line = comment or "N/A"
+    if decision == "approved":
+        subject = f"Update: {proposal_label} approved"
+        message = (
+            f'Proposal "{proposal_label}" was APPROVED at workflow step "{step_id}".\n\n'
+            f"Approver reference: {decided_by}\n"
+            f"Comment: {comment_line}\n"
+        )
+    elif decision == "rejected":
+        subject = f"Update: {proposal_label} rejected"
+        message = (
+            f'Proposal "{proposal_label}" was REJECTED at workflow step "{step_id}".\n\n'
+            f"Approver reference: {decided_by}\n"
+            f"Reason: {comment_line}\n"
+        )
+    elif decision == "hold":
+        subject = f"Update: {proposal_label} on hold"
+        message = (
+            f'Proposal "{proposal_label}" was placed ON HOLD at workflow step "{step_id}".\n\n'
+            f"Approver reference: {decided_by}\n"
+            f"Note: {comment_line}\n"
+        )
+    elif decision == "release":
+        subject = f"Update: {proposal_label} released from hold"
+        message = (
+            f'Proposal "{proposal_label}" was RELEASED from hold at workflow step "{step_id}".\n\n'
+            f"Approver reference: {decided_by}\n"
+            f"Note: {comment_line}\n"
+        )
+    else:
+        subject = f"Update: {proposal_label} ({decision})"
+        message = (
+            f'Proposal "{proposal_label}" status was updated ({decision}) at step "{step_id}".\n\n'
+            f"Reference: {decided_by}\n"
+            f"Comment: {comment_line}\n"
+        )
+    return subject, message
+
+
+def build_stakeholder_timeout_subject_and_message(
+    proposal_label: str,
+    entity_type: str,
+    step_id: str,
+) -> Tuple[str, str]:
+    """Neutral FYI when a step times out (stakeholders)."""
+    subject = f"Update: approval timed out — {proposal_label}"
+    message = (
+        f'Approval for "{proposal_label}" ({entity_type}) timed out at workflow step "{step_id}".\n\n'
+        "No decision was made within the allowed timeframe.\n"
+    )
+    return subject, message
+
+
+def build_stakeholder_release_subject_and_message(proposal_label: str) -> Tuple[str, str]:
+    """Neutral FYI when a proposal is released from hold (stakeholders)."""
+    subject = f"Update: {proposal_label} released from hold"
+    message = (
+        f'Proposal "{proposal_label}" was released from hold and returned to pending approval.\n\n'
+        "Approvers may continue processing the proposal.\n"
+    )
     return subject, message
 
 
@@ -330,13 +469,16 @@ async def dispatch_approval_decision_submitter_notification(
 
         subj_preview = subject[:120] + ("…" if len(subject) > 120 else "")
         logger.info(
-            f"[approval_notify.decision] DISPATCH_CALL notification_type={ntype.value} "
-            f"recipient_user_id={recipient_id} proposal_label={proposal_label!r} subject={subj_preview!r}",
+            f"[approval_notify.decision] DISPATCH_CALL submitter_batch notification_type={ntype.value} "
+            f"recipient_count=1 recipient_user_id={recipient_id} proposal_label={proposal_label!r} "
+            f"subject={subj_preview!r}",
             extra=_nx(
                 workflow_run_id,
                 step_id=step_id,
                 notification_type=ntype.value,
                 recipient_user_id=str(recipient_id),
+                batch="submitter",
+                recipient_count=1,
             ),
         )
 
@@ -350,25 +492,107 @@ async def dispatch_approval_decision_submitter_notification(
         )
         if result.get("success"):
             logger.info(
-                f"[approval_notify.decision] END_SENT decision={decision} recipient_user_id={recipient_id}",
+                f"[approval_notify.decision] END_SENT submitter decision={decision} recipient_user_id={recipient_id}",
                 extra=_nx(
                     workflow_run_id,
                     step_id=step_id,
                     decision=decision,
                     recipient_user_id=str(recipient_id),
+                    batch="submitter",
                 ),
             )
         else:
             logger.warning(
-                f"[approval_notify.decision] END_NOT_SENT decision={decision} recipient_user_id={recipient_id}",
+                f"[approval_notify.decision] END_NOT_SENT submitter decision={decision} "
+                f"recipient_user_id={recipient_id}",
                 extra=_nx(
                     workflow_run_id,
                     step_id=step_id,
                     decision=decision,
                     recipient_user_id=str(recipient_id),
+                    batch="submitter",
                 ),
             )
-        return {"success": result.get("success", False), "dispatch": result}
+
+        stakeholder_ids = await collect_prior_stakeholder_user_ids(
+            session,
+            workflow_run_id,
+            step_id,
+            exclude_user_id=recipient_id,
+        )
+        stakeholder_result: Optional[Dict[str, Any]] = None
+        if stakeholder_ids:
+            sh_subject, sh_message = build_stakeholder_decision_subject_and_message(
+                decision=decision,
+                proposal_label=proposal_label,
+                step_id=step_id,
+                decided_by=decided_by,
+                comment=comment,
+            )
+            sh_ctx = {**extra_ctx, "step_id": step_id, "audience": "prior_stakeholder"}
+            sh_preview = sh_subject[:120] + ("…" if len(sh_subject) > 120 else "")
+            logger.info(
+                f"[approval_notify.decision] DISPATCH_CALL stakeholder_batch notification_type={ntype.value} "
+                f"recipient_count={len(stakeholder_ids)} subject={sh_preview!r}",
+                extra=_nx(
+                    workflow_run_id,
+                    step_id=step_id,
+                    notification_type=ntype.value,
+                    batch="stakeholder",
+                    recipient_count=len(stakeholder_ids),
+                ),
+            )
+            stakeholder_result = await send_notification(
+                session=session,
+                notification_type=ntype,
+                recipients=stakeholder_ids,
+                context=sh_ctx,
+                subject_override=sh_subject,
+                message_override=sh_message,
+            )
+            if stakeholder_result.get("success"):
+                logger.info(
+                    f"[approval_notify.decision] END_SENT stakeholder decision={decision} "
+                    f"recipient_count={len(stakeholder_ids)}",
+                    extra=_nx(
+                        workflow_run_id,
+                        step_id=step_id,
+                        decision=decision,
+                        batch="stakeholder",
+                        recipient_count=len(stakeholder_ids),
+                    ),
+                )
+            else:
+                logger.warning(
+                    f"[approval_notify.decision] END_NOT_SENT stakeholder decision={decision} "
+                    f"recipient_count={len(stakeholder_ids)}",
+                    extra=_nx(
+                        workflow_run_id,
+                        step_id=step_id,
+                        decision=decision,
+                        batch="stakeholder",
+                        recipient_count=len(stakeholder_ids),
+                    ),
+                )
+        else:
+            logger.info(
+                f"[approval_notify.decision] skip_stakeholder_batch decision={decision} recipient_count=0",
+                extra=_nx(
+                    workflow_run_id,
+                    step_id=step_id,
+                    decision=decision,
+                    batch="stakeholder",
+                    recipient_count=0,
+                ),
+            )
+
+        return {
+            "success": result.get("success", False),
+            "dispatch": result,
+            "stakeholder_dispatch": stakeholder_result,
+            "submitter_recipient_count": 1,
+            "stakeholder_recipient_count": len(stakeholder_ids),
+        }
     except Exception as e:
         logger.error(
             f"[approval_notify.decision] EXCEPTION error={e}",
@@ -434,14 +658,25 @@ async def dispatch_approval_timeout_submitter_notification(
             "step_id": step_id,
         }
 
+        proposal_label = (
+            nctx.get("proposal_title")
+            or nctx.get("proposal_no")
+            or nctx.get("proposal_id")
+            or str(workflow_run.entity_id)
+        )
+        et = workflow_run.entity_type or "item"
+
         subj_preview = subject[:120] + ("…" if len(subject) > 120 else "")
         logger.info(
-            f"[approval_notify.timeout] DISPATCH_CALL notification_type={NotificationType.PROPOSAL_STATUS_CHANGED.value} "
-            f"recipient_user_id={recipient_id} subject={subj_preview!r}",
+            f"[approval_notify.timeout] DISPATCH_CALL submitter_batch "
+            f"notification_type={NotificationType.PROPOSAL_STATUS_CHANGED.value} "
+            f"recipient_count=1 recipient_user_id={recipient_id} subject={subj_preview!r}",
             extra=_nx(
                 workflow_run_id,
                 step_id=step_id,
                 recipient_user_id=str(recipient_id),
+                batch="submitter",
+                recipient_count=1,
             ),
         )
 
@@ -455,23 +690,97 @@ async def dispatch_approval_timeout_submitter_notification(
         )
         if result.get("success"):
             logger.info(
-                f"[approval_notify.timeout] END_SENT recipient_user_id={recipient_id}",
+                f"[approval_notify.timeout] END_SENT submitter recipient_user_id={recipient_id}",
                 extra=_nx(
                     workflow_run_id,
                     step_id=step_id,
                     recipient_user_id=str(recipient_id),
+                    batch="submitter",
                 ),
             )
         else:
             logger.warning(
-                f"[approval_notify.timeout] END_NOT_SENT recipient_user_id={recipient_id}",
+                f"[approval_notify.timeout] END_NOT_SENT submitter recipient_user_id={recipient_id}",
                 extra=_nx(
                     workflow_run_id,
                     step_id=step_id,
                     recipient_user_id=str(recipient_id),
+                    batch="submitter",
                 ),
             )
-        return {"success": result.get("success", False), "dispatch": result}
+
+        stakeholder_ids = await collect_prior_stakeholder_user_ids(
+            session,
+            workflow_run_id,
+            step_id,
+            exclude_user_id=recipient_id,
+        )
+        stakeholder_result: Optional[Dict[str, Any]] = None
+        if stakeholder_ids:
+            sh_subject, sh_message = build_stakeholder_timeout_subject_and_message(
+                proposal_label=proposal_label,
+                entity_type=et,
+                step_id=step_id,
+            )
+            sh_ctx = {**extra_ctx, "audience": "prior_stakeholder"}
+            sh_preview = sh_subject[:120] + ("…" if len(sh_subject) > 120 else "")
+            logger.info(
+                f"[approval_notify.timeout] DISPATCH_CALL stakeholder_batch "
+                f"notification_type={NotificationType.PROPOSAL_STATUS_CHANGED.value} "
+                f"recipient_count={len(stakeholder_ids)} subject={sh_preview!r}",
+                extra=_nx(
+                    workflow_run_id,
+                    step_id=step_id,
+                    batch="stakeholder",
+                    recipient_count=len(stakeholder_ids),
+                ),
+            )
+            stakeholder_result = await send_notification(
+                session=session,
+                notification_type=NotificationType.PROPOSAL_STATUS_CHANGED,
+                recipients=stakeholder_ids,
+                context=sh_ctx,
+                subject_override=sh_subject,
+                message_override=sh_message,
+            )
+            if stakeholder_result.get("success"):
+                logger.info(
+                    f"[approval_notify.timeout] END_SENT stakeholder recipient_count={len(stakeholder_ids)}",
+                    extra=_nx(
+                        workflow_run_id,
+                        step_id=step_id,
+                        batch="stakeholder",
+                        recipient_count=len(stakeholder_ids),
+                    ),
+                )
+            else:
+                logger.warning(
+                    f"[approval_notify.timeout] END_NOT_SENT stakeholder recipient_count={len(stakeholder_ids)}",
+                    extra=_nx(
+                        workflow_run_id,
+                        step_id=step_id,
+                        batch="stakeholder",
+                        recipient_count=len(stakeholder_ids),
+                    ),
+                )
+        else:
+            logger.info(
+                "[approval_notify.timeout] skip_stakeholder_batch recipient_count=0",
+                extra=_nx(
+                    workflow_run_id,
+                    step_id=step_id,
+                    batch="stakeholder",
+                    recipient_count=0,
+                ),
+            )
+
+        return {
+            "success": result.get("success", False),
+            "dispatch": result,
+            "stakeholder_dispatch": stakeholder_result,
+            "submitter_recipient_count": 1,
+            "stakeholder_recipient_count": len(stakeholder_ids),
+        }
     except Exception as e:
         logger.error(
             f"[approval_notify.timeout] EXCEPTION error={e}",

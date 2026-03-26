@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.fiscal_year import get_current_fiscal_year
-from core_platform.utils.currency_utils import to_display, format_currency
+from core_platform.utils.currency_utils import to_display, format_inr_cr_l
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.repositories.finance.capex import (
     CapExProposalRepository,
@@ -26,8 +26,15 @@ logger = logging.getLogger(__name__)
 
 
 def _format_lacs(value: Decimal, currency: str = "INR") -> str:
-    """Format a value already in display units (lacs for INR) for display."""
-    return format_currency(value, currency, value_is_display_unit=True)
+    """Format budget amount for API display (Indian ₹10Cr58L when applicable).
+
+    DB stores INR amounts in lakhs; column `currency` is often ISO ``INR``, which must not be
+    passed to ``to_absolute`` as absolute rupees. Use default LACS (``currency_unit=None``).
+    """
+    cu = (currency or "").strip().upper()
+    if cu in ("INR", ""):
+        cu = None
+    return format_inr_cr_l(value, currency_unit=cu)
 
 
 @dataclass
@@ -257,7 +264,7 @@ class BudgetQueryService(BaseService):
                 key=lambda x: x.get(sort_by) or "",
                 reverse=(sort_order == "desc")
             )
-        elif sort_by in ("total_budget", "total_allocated", "total_available"):
+        elif sort_by in ("total_budget", "total_allocated", "total_reserved", "total_available"):
             allocations_list.sort(
                 key=lambda x: x.get(sort_by, 0),
                 reverse=(sort_order == "desc")
@@ -358,6 +365,20 @@ class BudgetQueryService(BaseService):
                 }
             )
 
+        fy = allocations[0].fiscal_year if allocations else None
+        summary_by_fiscal_year: Dict[int, Dict[str, Any]] = {}
+        if fy is not None:
+            summary_by_fiscal_year[fy] = {
+                "total_budget": float(total_budget),
+                "total_allocated": float(total_allocated),
+                "total_reserved": float(total_reserved),
+                "total_available": float(total_available),
+                "total_budget_display": _format_lacs(total_budget),
+                "total_allocated_display": _format_lacs(total_allocated),
+                "total_reserved_display": _format_lacs(total_reserved),
+                "total_available_display": _format_lacs(total_available),
+            }
+
         return ServiceResult.success_result(
             message=f"Retrieved {len(allocations_data)} budget allocations",
             data={
@@ -372,6 +393,7 @@ class BudgetQueryService(BaseService):
                     "total_allocated_display": _format_lacs(total_allocated),
                     "total_reserved_display": _format_lacs(total_reserved),
                     "total_available_display": _format_lacs(total_available),
+                    "by_fiscal_year": summary_by_fiscal_year,
                 },
             },
         )

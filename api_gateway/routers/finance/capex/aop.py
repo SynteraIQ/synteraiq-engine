@@ -296,6 +296,10 @@ async def export_projects(
     ctx: ResolvedContext = Depends(resolve_context),
     # Filters (same as list endpoint)
     fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
+    default_to_current_fy: bool = Query(
+        False,
+        description="When true and fiscal_year omitted, use current FY (match projects list)",
+    ),
     department_id: Optional[UUID] = Query(None, description="Filter by department"),
     status: Optional[str] = Query(None, description="Filter by status"),
     type: Optional[str] = Query(None, description="Filter by project type"),
@@ -313,6 +317,7 @@ async def export_projects(
     Export AOP projects to Excel.
 
     Exports ALL matching projects (no pagination limit) with dynamic fiscal year columns.
+    Uses the same fiscal-year and department scoping as GET /projects/search.
     """
     from fastapi.responses import JSONResponse
     from api_gateway.mappers.finance.capex.aop_mapper import AOPMapper
@@ -321,7 +326,18 @@ async def export_projects(
     handler = ServiceHandler(session, current_user)
 
     try:
-        logger.info(f"Exporting AOP projects: playbook={playbook_slug}, search={search_term}")
+        effective_fiscal_year = fiscal_year
+        if default_to_current_fy and fiscal_year is None:
+            effective_fiscal_year = get_current_fiscal_year()
+
+        effective_dept_id, effective_dept_ids = await resolve_department_access(
+            session, current_user.id, department_id
+        )
+
+        logger.info(
+            f"Exporting AOP projects: playbook={playbook_slug}, search={search_term}, "
+            f"fiscal_year={effective_fiscal_year} (default_to_current_fy={default_to_current_fy})"
+        )
 
         result = await handler.execute_service(
             service_class=AOPProjectService,
@@ -330,11 +346,12 @@ async def export_projects(
             workspace_id=ctx.workspace_id,
             playbook_id=ctx.playbook_id,
             search=search_term,
-            department_id=department_id,
+            department_id=effective_dept_id,
+            department_ids=effective_dept_ids,
             status=status,
             project_type=type,
             priority=priority,
-            fiscal_year=fiscal_year,
+            fiscal_year=effective_fiscal_year,
             limit=10000,
             offset=0,
             sort_by=sort_by,
@@ -349,7 +366,10 @@ async def export_projects(
             return JSONResponse(status_code=400, content={"success": False, "message": "No projects to export"})
 
         # Transform entities via mapper (pass fiscal_year for year-specific budget fields)
-        transformed = [AOPMapper.to_project_response(p, fiscal_year_filter=fiscal_year).model_dump() for p in projects]
+        transformed = [
+            AOPMapper.to_project_response(p, fiscal_year_filter=effective_fiscal_year).model_dump()
+            for p in projects
+        ]
 
         # Generate Excel via service
         output = AOPExportService.generate_excel(transformed)

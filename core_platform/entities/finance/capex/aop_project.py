@@ -116,7 +116,7 @@ class AOPProject(BaseEntity, WorkspaceEntityMixin):
         comment="Total budget across all years (sum of planned amounts). Auto-calculated when years change, but can be manually updated. Stored for performance (avoids computing sum on every query)."
     )
 
-    # Budget type: budgeted (has planned budget) or unbudgeted (planned=0 for current year, for unbudgeted proposals)
+    # Budget type: budgeted (AOP-planned) or unbudgeted (for unbudgeted proposals; per-FY planned is not forced to zero)
     budget_type = Column(
         String(20),
         nullable=False,

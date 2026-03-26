@@ -1,4 +1,5 @@
-from decimal import Decimal
+import re
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional, Union
 
 from core_platform.constants import get_currency_symbol
@@ -101,4 +102,90 @@ def format_currency_full(
     Full currency formatting (larger decimal precision).
     """
     return format_currency(amount, currency, value_is_display_unit=value_is_display_unit, decimals=2)
+
+
+RUPEES_PER_CRORE = Decimal("10000000")
+RUPEES_PER_LAKH = Decimal("100000")
+
+_NON_INR_CODES = frozenset({"USD", "EUR", "GBP"})
+
+
+def _trim_trailing_zeros(s: str) -> str:
+    return re.sub(r"\.?0+$", "", s)
+
+
+def _format_lakhs_digits(lakhs: Decimal) -> str:
+    """Format positive lakh remainder (may be fractional) for Cr+L suffix."""
+    if lakhs <= 0:
+        return ""
+    q = lakhs.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if q == q.to_integral_value():
+        return str(int(q))
+    s = f"{q:.2f}"
+    return _trim_trailing_zeros(s)
+
+
+def _indian_group_int(n: int) -> str:
+    """Group integer rupees with Indian numbering (e.g. 99000 -> 99,000)."""
+    n = abs(int(n))
+    s = str(n)
+    if len(s) <= 3:
+        return s
+    head, tail = s[:-3], s[-3:]
+    parts = []
+    while len(head) > 2:
+        parts.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        parts.insert(0, head)
+    return ",".join(parts) + "," + tail
+
+
+def _format_inr_cr_l_rupees(rupees: Decimal) -> str:
+    """Format absolute INR rupees as compact ₹10Cr58L (no rounding to whole crores)."""
+    symbol = get_currency_symbol("INR")
+    if rupees == 0:
+        return f"{symbol}0"
+    sign = "-" if rupees < 0 else ""
+    abs_r = abs(rupees)
+    if abs_r < RUPEES_PER_LAKH:
+        # Sub-lakh: grouped rupees, integer
+        return f"{sign}{symbol}{_indian_group_int(int(abs_r))}"
+    crores = int(abs_r // RUPEES_PER_CRORE)
+    remainder = abs_r - Decimal(crores) * RUPEES_PER_CRORE
+    lakhs = remainder / RUPEES_PER_LAKH
+    if crores == 0:
+        l_str = _format_lakhs_digits(lakhs)
+        return f"{sign}{symbol}{l_str}L"
+    out = f"{sign}{symbol}{crores}Cr"
+    l_str = _format_lakhs_digits(lakhs)
+    if l_str:
+        out += f"{l_str}L"
+    return out
+
+
+def format_inr_cr_l(
+    amount: Optional[Union[Decimal, float, int]],
+    *,
+    currency_unit: Optional[str] = None,
+) -> str:
+    """
+    Format budget amounts as Indian-style ₹10Cr58L from stored values.
+
+    `amount` is interpreted with `currency_unit` via `to_absolute` (LACS = lakhs, etc.).
+    Non-INR ISO codes fall back to `format_amount_with_unit`.
+    """
+    if amount is None:
+        return f"{get_currency_symbol('INR')}0"
+    try:
+        d = Decimal(str(amount))
+    except Exception:
+        return f"{get_currency_symbol('INR')}0"
+
+    cu = normalize_unit(currency_unit)
+    if cu in _NON_INR_CODES:
+        return format_amount_with_unit(float(d), currency_code=cu, include_symbol=True, decimals=2)
+
+    rupees = to_absolute(d, currency_unit)
+    return _format_inr_cr_l_rupees(rupees)
 

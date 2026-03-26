@@ -13,7 +13,7 @@ class NotificationType(str, Enum):
     # ========== AOP Module ==========
     AOP_UPLOAD_SUCCESS = "aop_upload_success"       # AOP Data Upload Successful
     AOP_UPLOAD_FAILURE = "aop_upload_failure"       # AOP Data Upload Failed – Validation Errors
-    UNBUDGETED_PROJECT_CREATED = "unbudgeted_project_created"  # Unbudgeted AOP project (planned=0) created – notify HOD/SPG
+    UNBUDGETED_PROJECT_CREATED = "unbudgeted_project_created"  # Unbudgeted AOP project with zero total planned – notify HOD/SPG
 
     # ========== Proposals Module ==========
     PROPOSAL_SUBMITTED = "proposal_submitted"       # Proposal Submitted Successfully

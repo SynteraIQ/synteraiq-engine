@@ -27,7 +27,6 @@ from core_platform.utils.logging import (
 from core_platform.entities.finance import AOPProject, AOPProjectYear
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.repositories.finance.capex import AOPProjectRepository, AOPProjectYearRepository
-from core_platform.utils.fiscal_year import get_current_fiscal_year
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import ValidationException, BusinessException
 from core_platform.services.mixins.safe_update_mixin import SafeUpdateMixin
@@ -183,16 +182,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     metadata={"validation_error": True}
                 )
 
-            # Budget type: when unbudgeted, current fiscal year planned must be 0
             budget_type = (project_data.get('budget_type') or 'budgeted').lower()
             if budget_type not in ('budgeted', 'unbudgeted'):
                 budget_type = 'budgeted'
-            current_fy = get_current_fiscal_year()
-            year_list = project_data.get('year_allocations') or project_data.get('years') or []
-            if budget_type == 'unbudgeted' and year_list:
-                for y in year_list:
-                    if y.get('fiscal_year') == current_fy:
-                        y['planned'] = 0
 
             # Currency: API optional; defaults to INR on model
             _cur = project_data.get('currency')
@@ -296,7 +288,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
 
-            # Notify HOD/SPG when unbudgeted project (planned=0) is created
+            # Notify HOD/SPG when unbudgeted project with zero total planned across years is created
             if total_project_budget == 0:
                 try:
                     from core_platform.services.notification_dispatcher import send_notification
@@ -999,11 +991,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             # Extract year_allocations (or years) before safe_update (special handling)
             year_allocations = update_data.pop('year_allocations', None) or update_data.pop('years', None)
             budget_type = (update_data.get('budget_type') or '').lower()
-            if budget_type == 'unbudgeted' and year_allocations:
-                current_fy = get_current_fiscal_year()
-                for y in year_allocations:
-                    if y.get('fiscal_year') == current_fy:
-                        y['planned'] = 0
 
             # Use safe_update from mixin
             result = await self.safe_update(
@@ -1028,21 +1015,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     update_strategy=update_strategy
                 )
 
-            # When budget_type is unbudgeted, ensure current fiscal year has planned=0 (even if no year_allocations in payload)
-            if budget_type == 'unbudgeted':
-                proj = await self._project_repo.get_by_id(project_id, load_relationships=['years'])
-                if proj and proj.years:
-                    current_fy = get_current_fiscal_year()
-                    for year_entity in proj.years:
-                        if year_entity.fiscal_year == current_fy and (year_entity.planned or 0) != 0:
-                            year_entity.planned = Decimal('0')
-                            year_entity.updated_by = user_id
-                            year_entity.updated_at = datetime.utcnow()
-                            await self.session.flush()
-                            logger.info(f"Set current FY {current_fy} planned=0 for unbudgeted project {project_id}")
-                            break
-
-            # Recalculate total budget from all years and update persistent field (after year changes or unbudgeted fix)
+            # Recalculate total budget from all years and update persistent field (after year changes)
             if year_allocations is not None or budget_type == 'unbudgeted':
                 updated_project = await self._project_repo.get_by_id(
                     project_id,

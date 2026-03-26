@@ -834,6 +834,8 @@ class PlaybookService:
                     {"id": "search", "label": "Search", "route": "search"},
                     {"id": "upload", "label": "Upload", "route": "upload"},
                     {"id": "ask", "label": "Ask", "route": "ask-v2"},
+                    {"id": "review", "label": "Review", "route": "review"},
+                    {"id": "feedback", "label": "Feedback", "route": "feedback"},
                 ],
             },
             "workflows": [],
@@ -855,6 +857,6 @@ class PlaybookService:
             "features": {
                 "document_upload": True,
                 "ask_iq": True,
-                "review_workflow": False,
+                "review_workflow": True,
             },
         }
