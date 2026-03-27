@@ -45,6 +45,7 @@ from core_platform.entities.core.user import User
 from core_platform.entities.core.workspace import Workspace
 from core_platform.services.knowledge.knowledge_iq import KnowledgeIQ
 from core_platform.services.iq_framework.components import StorageFactory
+from core_platform.services.iq_framework.components.storage.s3_storage import S3Storage
 from core_platform.services.interfaces.service_protocols import ServiceResultStatus
 from pydantic import BaseModel, Field
 
@@ -272,7 +273,19 @@ async def upload_document(
             knowledge_item_id=knowledge_item.id,
             service_type="knowledge"
         )
-        s3_url = f"s3://{storage.bucket_name}/{s3_key}"
+        if isinstance(storage, S3Storage):
+            s3_url = f"s3://{storage.bucket_name}/{s3_key}"
+            provisional_source_uri = s3_url
+        else:
+            s3_url = f"/storage/{s3_key}"
+            provisional_source_uri = s3_url
+
+        # Persist URI immediately so ingest can run before async upload finishes (same key as store_file).
+        await knowledge_iq.knowledge_item_repo.update_by_id(
+            knowledge_item.id,
+            source_uri=provisional_source_uri,
+        )
+        await session.flush()
 
         # Trigger async upload (non-blocking)
         from core_platform.services.knowledge.async_upload_service import AsyncUploadService
@@ -445,6 +458,86 @@ async def get_document_status(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to get document status: {str(e)}"
         )
+
+
+@router.get("/{doc_id}/graph/stats", response_model=Dict[str, Any])
+@limiter.limit("60 per minute")
+async def get_document_graph_stats(
+    request: Request,
+    doc_id: UUID,
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
+    session=Depends(get_async_session),
+) -> Dict[str, Any]:
+    """Counts for extracted knowledge graph (entities / relations by type)."""
+    workspace_id = current_workspace.id if current_workspace else None
+    knowledge_iq = KnowledgeIQ(
+        session=session,
+        current_user_id=current_user.id,
+        request_id="unknown",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+    )
+    result = await knowledge_iq.get_document(doc_id=doc_id)
+    if not result.success or not result.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=result.message or "Document not found",
+        )
+    from core_platform.services.knowledge.graph_store import get_graph_store
+
+    stats = await get_graph_store(session).stats(doc_id)
+    return {
+        "success": True,
+        "data": stats,
+        "timestamp": datetime.now().isoformat(),
+    }
+
+
+@router.get("/{doc_id}/graph", response_model=Dict[str, Any])
+@limiter.limit("60 per minute")
+async def get_document_graph(
+    request: Request,
+    doc_id: UUID,
+    node_limit: int = Query(200, ge=1, le=500),
+    offset_nodes: int = Query(0, ge=0),
+    edge_limit: int = Query(500, ge=1, le=2000),
+    entity_type: Optional[str] = Query(None),
+    min_confidence: Optional[float] = Query(None, ge=0.0, le=1.0),
+    current_user: CurrentUser = Depends(get_current_user),
+    current_workspace: Optional[Workspace] = Depends(get_current_workspace_optional),
+    session=Depends(get_async_session),
+) -> Dict[str, Any]:
+    """Return `{ nodes, edges }` for graph visualization (capped)."""
+    workspace_id = current_workspace.id if current_workspace else None
+    knowledge_iq = KnowledgeIQ(
+        session=session,
+        current_user_id=current_user.id,
+        request_id="unknown",
+        workspace_id=workspace_id,
+        account_id=current_user.account_id,
+    )
+    result = await knowledge_iq.get_document(doc_id=doc_id)
+    if not result.success or not result.data:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=result.message or "Document not found",
+        )
+    from core_platform.services.knowledge.graph_store import get_graph_store
+
+    payload = await get_graph_store(session).document_graph_payload(
+        doc_id,
+        node_limit=node_limit,
+        edge_limit=edge_limit,
+        offset_nodes=offset_nodes,
+        entity_type=entity_type,
+        min_confidence=min_confidence,
+    )
+    return {
+        "success": True,
+        "data": payload,
+        "timestamp": datetime.now().isoformat(),
+    }
 
 
 @router.get("/{doc_id}", response_model=DocumentResponse)

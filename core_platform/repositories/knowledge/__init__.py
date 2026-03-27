@@ -16,6 +16,7 @@ from .chunk_repository import ChunkRepository
 from .citation_repository import CitationRepository
 from .review_repository import ReviewRepository
 from .telemetry_repository import TelemetryRepository
+from .graph_repository import KnowledgeGraphRepository, KbGraphEntityRepository, KbGraphRelationRepository
 
 __all__ = [
     "KnowledgeItemRepository",
@@ -24,4 +25,7 @@ __all__ = [
     "CitationRepository",
     "ReviewRepository",
     "TelemetryRepository",
+    "KnowledgeGraphRepository",
+    "KbGraphEntityRepository",
+    "KbGraphRelationRepository",
 ]

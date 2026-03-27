@@ -34,6 +34,8 @@ target_metadata = Base.metadata
 # You can grow this list as you add modules. Missing imports are ignored.
 # -----------------------------------------------------------------------------
 AUTO_IMPORT_MODULES = [
+    # knowledge graph (kb_graph_entities / kb_graph_relations)
+    "core_platform.entities.knowledge.kb_graph",
     # identity / core
     "core_platform.entities.account",
     "core_platform.entities.workspace",

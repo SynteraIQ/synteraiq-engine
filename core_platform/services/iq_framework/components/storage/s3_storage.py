@@ -232,16 +232,17 @@ class S3Storage(BaseStorage):
 
         When workspace_id is None, the second segment is \"account\" (account-level knowledge).
         """
-        # Create safe filename with timestamp prefix
         safe_filename = self._sanitize_filename(filename)
-
-        # Add timestamp prefix to filename
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        timestamped_filename = f"{timestamp}_{safe_filename}"
-
         service = service_type or "knowledge"
         scope = knowledge_storage_scope_segment(workspace_id)
 
+        # Stable key per knowledge item so upload-init can set source_uri before async upload
+        # completes, and store_file() resolves to the same object.
+        if knowledge_item_id is not None:
+            return f"{self.account_id}/{scope}/{service}/{knowledge_item_id}/{safe_filename}"
+
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamped_filename = f"{timestamp}_{safe_filename}"
         return f"{self.account_id}/{scope}/{service}/{timestamped_filename}"
 
     async def store_file(

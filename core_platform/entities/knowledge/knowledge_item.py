@@ -213,6 +213,16 @@ class KnowledgeItem(BaseEntity):
         back_populates="knowledge_item",
         cascade="all, delete-orphan"
     )
+    graph_entities = relationship(
+        "KbGraphEntity",
+        back_populates="knowledge_item",
+        cascade="all, delete-orphan",
+    )
+    graph_relations = relationship(
+        "KbGraphRelation",
+        back_populates="knowledge_item",
+        cascade="all, delete-orphan",
+    )
 
     # Indexes for performance
     __table_args__ = (

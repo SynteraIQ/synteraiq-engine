@@ -7,7 +7,8 @@ This service can be composed with other IQ services for complex workflows.
 
 from __future__ import annotations
 import os
-from typing import Optional, Dict, Any, List
+import time
+from typing import Optional, Dict, Any, List, Set, Tuple
 from uuid import UUID
 from datetime import datetime
 
@@ -170,13 +171,17 @@ class AskIQ(BaseIQService):
                 n_retrieved == 0,
                 event="ask_iq_completed",
             )
+            rdata = retrieval_result.data or {}
             return IQResult.success_result(
                 output,
                 message="Answer generated successfully",
                 metadata={
-                    "retrieved_chunks": len(retrieval_result.data.get("chunks", [])),
+                    "retrieved_chunks": len(rdata.get("chunks", [])),
                     "final_citations": len(output.citations),
-                    "llm_model": self.llm_model
+                    "llm_model": self.llm_model,
+                    "retrieval_mode": rdata.get("retrieval_mode", "vector"),
+                    "retrieval_timing_ms": rdata.get("retrieval_timing_ms"),
+                    "graph_expansion": rdata.get("graph_expansion"),
                 }
             )
 
@@ -275,6 +280,130 @@ class AskIQ(BaseIQService):
         except Exception as e:
             return IQResult.error_result(f"Query processing failed: {str(e)}")
 
+    async def _build_graph_insert_chunks(
+        self,
+        seed_chunks: List[Dict[str, Any]],
+        query_context: Dict[str, Any],
+        session: AsyncSession,
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        """
+        Build chunks to insert after manual chunks: graph summary + text from related chunks.
+        """
+        meta: Dict[str, Any] = {
+            "enabled": True,
+            "seed_entities": 0,
+            "expanded_entities": 0,
+            "relations": 0,
+            "extra_chunks_added": 0,
+        }
+        scope: List[UUID] = []
+        for key in ("document_ids", "manual_ids"):
+            for x in query_context.get(key) or []:
+                try:
+                    scope.append(UUID(str(x)))
+                except (ValueError, TypeError):
+                    continue
+        scope = list(dict.fromkeys(scope))
+        if not scope:
+            meta["enabled"] = False
+            meta["reason"] = "no_document_scope"
+            return [], meta
+
+        chunk_ids: List[UUID] = []
+        for ch in seed_chunks:
+            raw = ch.get("id")
+            if not raw:
+                continue
+            try:
+                chunk_ids.append(UUID(str(raw)))
+            except (ValueError, TypeError):
+                continue
+        if not chunk_ids:
+            meta["reason"] = "no_chunk_ids_for_seeding"
+            return [], meta
+
+        from core_platform.repositories.knowledge.graph_repository import KnowledgeGraphRepository
+        from core_platform.services.knowledge.graph_store import PostgresGraphStore
+        from core_platform.repositories.knowledge.chunk_repository import ChunkRepository
+
+        grepo = KnowledgeGraphRepository(session)
+        seed_entity_ids: Set[UUID] = set(await grepo.get_entity_ids_for_chunk_ids(chunk_ids))
+        meta["seed_entities"] = len(seed_entity_ids)
+        if not seed_entity_ids:
+            meta["reason"] = "no_entities_for_seeds"
+            return [], meta
+
+        store = PostgresGraphStore(session)
+        _all_eids, rels, entities = await store.expand_from_entity_ids(
+            seed_entity_ids, scope, max_hops=2, min_confidence=0.35
+        )
+        meta["expanded_entities"] = len(_all_eids)
+        meta["relations"] = len(rels)
+
+        ent_by_id = {e.id: e for e in entities}
+        lines = ["--- Extracted knowledge graph (entities and relations) ---"]
+        for r in rels[:80]:
+            sl = ent_by_id.get(r.subject_entity_id)
+            ol = ent_by_id.get(r.object_entity_id)
+            if sl and ol:
+                lines.append(f"- ({sl.label}) --{r.predicate}--> ({ol.label})")
+        graph_blob = "\n".join(lines)[:4000]
+
+        primary_kid = str(scope[0])
+        insert_chunks: List[Dict[str, Any]] = [
+            {
+                "id": "graph-context-summary",
+                "text": graph_blob,
+                "score": 0.45,
+                "metadata": {
+                    "chunk_index": -1,
+                    "page": None,
+                    "section": "graph_context",
+                    "knowledge_item_id": primary_kid,
+                    "chunk_metadata": {"is_graph_summary": True},
+                    "is_manual": False,
+                    "priority": "normal",
+                },
+            }
+        ]
+
+        extra_cids: List[UUID] = []
+        for e in entities:
+            if e.source_chunk_id and e.source_chunk_id not in chunk_ids:
+                extra_cids.append(e.source_chunk_id)
+        extra_cids = list(dict.fromkeys(extra_cids))[:6]
+
+        cr = ChunkRepository(session)
+        seen_txt: Set[str] = set()
+        added = 0
+        for cid in extra_cids:
+            chunk_row = await cr.get_by_id(cid)
+            if not chunk_row or not chunk_row.text:
+                continue
+            t = (chunk_row.text[:1200]).strip()
+            if t in seen_txt:
+                continue
+            seen_txt.add(t)
+            insert_chunks.append(
+                {
+                    "id": str(chunk_row.id),
+                    "text": t,
+                    "score": 0.4,
+                    "metadata": {
+                        "chunk_index": chunk_row.chunk_index,
+                        "page": chunk_row.page,
+                        "section": chunk_row.section,
+                        "knowledge_item_id": str(chunk_row.knowledge_item_id),
+                        "chunk_metadata": {"from_graph_expansion": True},
+                        "is_manual": False,
+                        "priority": "normal",
+                    },
+                }
+            )
+            added += 1
+        meta["extra_chunks_added"] = added
+        return insert_chunks, meta
+
     async def _retrieve_content(
         self,
         query_data: Dict[str, Any],
@@ -292,10 +421,14 @@ class AskIQ(BaseIQService):
         """
         try:
             logger.info("Retrieving relevant content")
+            t_retrieval_start = time.perf_counter()
 
             # Get the query and context
             query = query_data.get("original_query", "")
-            query_context = query_data.get("context", {})
+            query_context = query_data.get("context", {}) or {}
+            retrieval_mode = (query_context.get("retrieval_mode") or "vector").lower()
+            if retrieval_mode not in ("vector", "graph"):
+                retrieval_mode = "vector"
 
             # Check if we're searching specific documents or all documents
             document_ids = query_context.get("document_ids", []) or []
@@ -439,8 +572,16 @@ class AskIQ(BaseIQService):
 
                 logger.info(f"Retrieved {len(document_chunks)} chunks from documents")
 
-            # Combine: Manuals first (priority), then documents
-            formatted_chunks = manual_chunks + document_chunks
+            # Graph-augmented context (insert after manuals, before other document chunks)
+            graph_insert: List[Dict[str, Any]] = []
+            graph_meta: Dict[str, Any] = {}
+            if retrieval_mode == "graph" and context.session:
+                graph_insert, graph_meta = await self._build_graph_insert_chunks(
+                    manual_chunks + document_chunks,
+                    query_context,
+                    context.session,
+                )
+            formatted_chunks = manual_chunks + graph_insert + document_chunks
 
             # Check if we have any results
             if not formatted_chunks:
@@ -449,18 +590,24 @@ class AskIQ(BaseIQService):
                     "No documents have been processed yet. Please upload and ingest documents first before asking questions."
                 )
 
+            retrieval_timing_ms = int((time.perf_counter() - t_retrieval_start) * 1000)
             retrieval_data = {
                 "chunks": formatted_chunks,
                 "total_found": len(formatted_chunks),
                 "manual_chunks": len(manual_chunks),
                 "document_chunks": len(document_chunks),
+                "graph_insert_chunks": len(graph_insert),
                 "retrieval_method": "two_phase_prioritized" if manual_ids else "vector_similarity",
-                "query_embedding_dim": len(query_embedding)
+                "query_embedding_dim": len(query_embedding),
+                "retrieval_mode": retrieval_mode,
+                "retrieval_timing_ms": retrieval_timing_ms,
+                "graph_expansion": graph_meta or None,
             }
 
             logger.info(
                 f"Retrieved {len(formatted_chunks)} total chunks "
-                f"({len(manual_chunks)} from manuals, {len(document_chunks)} from documents)"
+                f"({len(manual_chunks)} from manuals, {len(graph_insert)} graph, "
+                f"{len(document_chunks)} from documents), mode={retrieval_mode}"
             )
             return IQResult.success_result(
                 retrieval_data,
@@ -502,7 +649,10 @@ class AskIQ(BaseIQService):
             reranked_data = {
                 "chunks": reranked_chunks,
                 "total_found": len(reranked_chunks),
-                "reranking_method": "cross_encoder"
+                "reranking_method": "cross_encoder",
+                "retrieval_mode": retrieval_data.get("retrieval_mode", "vector"),
+                "retrieval_timing_ms": retrieval_data.get("retrieval_timing_ms"),
+                "graph_expansion": retrieval_data.get("graph_expansion"),
             }
 
             return IQResult.success_result(
@@ -1039,7 +1189,12 @@ Please provide your answer:"""
                     "confidence": confidence,
                     "context_chunks_used": len(used_chunks),
                     "total_chunks_retrieved": len(chunks),
-                    "follow_up_questions": follow_up_questions
+                    "follow_up_questions": follow_up_questions,
+                    "retrieval_mode": content_data.get("retrieval_mode", "vector"),
+                    "retrieval_metadata": {
+                        "retrieval_timing_ms": content_data.get("retrieval_timing_ms"),
+                        "graph_expansion": content_data.get("graph_expansion"),
+                    },
                 }
             }
 

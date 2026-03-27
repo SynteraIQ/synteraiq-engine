@@ -241,27 +241,20 @@ class BaseStorage(ABC):
         Returns:
             Generated file path
         """
-        # Create safe filename with timestamp prefix
         safe_filename = self._sanitize_filename(filename)
-        
-        # Add timestamp prefix to filename
         from datetime import datetime
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         timestamped_filename = f"{timestamp}_{safe_filename}"
-        
+
         scope = knowledge_storage_scope_segment(workspace_id)
-        # Generate path structure: service_type/{workspace|account}/entity_id/filename
+        # Stable path when bound to a knowledge item (matches pre-upload source_uri).
         if service_type:
             if knowledge_item_id:
-                return f"{service_type}/{scope}/{knowledge_item_id}/{timestamped_filename}"
-            else:
-                return f"{service_type}/{scope}/{timestamped_filename}"
-        else:
-            # Default to knowledge service
-            if knowledge_item_id:
-                return f"knowledge/{scope}/{knowledge_item_id}/{timestamped_filename}"
-            else:
-                return f"knowledge/{scope}/temp/{timestamped_filename}"
+                return f"{service_type}/{scope}/{knowledge_item_id}/{safe_filename}"
+            return f"{service_type}/{scope}/{timestamped_filename}"
+        if knowledge_item_id:
+            return f"knowledge/{scope}/{knowledge_item_id}/{safe_filename}"
+        return f"knowledge/{scope}/temp/{timestamped_filename}"
     
     def _sanitize_filename(self, filename: str) -> str:
         """Sanitize filename for safe storage."""

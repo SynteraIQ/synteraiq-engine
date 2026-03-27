@@ -6,7 +6,7 @@ Handles question answering with RAG (Retrieval-Augmented Generation):
 - Ask questions to selected documents (document-specific context)
 """
 
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.responses import StreamingResponse
@@ -46,6 +46,10 @@ class DocumentQuestionRequest(BaseModel):
     context: Optional[Dict[str, Any]] = Field(None, description="Additional context for the question")
     max_results: int = Field(5, ge=1, le=20, description="Maximum number of results to return")
     chat_session_id: Optional[UUID] = Field(None, description="Chat session ID for conversation tracking")
+    retrieval_mode: Literal["vector", "graph"] = Field(
+        "vector",
+        description="vector: Pinecone RAG only; graph: vector + knowledge-graph neighborhood context",
+    )
     
     @model_validator(mode='after')
     def validate_document_or_manual_ids(self):
@@ -66,6 +70,10 @@ class QuestionResponse(BaseModel):
     query_type: str = Field(..., description="Type of query (global or document-specific)")
     follow_up_questions: List[str] = Field(default=[], description="Suggested follow-up questions")
     chat_session_id: Optional[UUID] = Field(None, description="Chat session ID for conversation tracking")
+    retrieval_mode: str = Field("vector", description="Retrieval strategy used (vector | graph)")
+    retrieval_metadata: Optional[Dict[str, Any]] = Field(
+        None, description="Timing and graph expansion diagnostics"
+    )
 
 
 @router.post("/ask", response_model=QuestionResponse)
@@ -210,7 +218,9 @@ async def ask_question(
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
                 query_type="global",
                 follow_up_questions=follow_up_questions,
-                chat_session_id=chat_session_id
+                chat_session_id=chat_session_id,
+                retrieval_mode=answer_data.get("retrieval_mode", "vector"),
+                retrieval_metadata=answer_data.get("retrieval_metadata"),
             )
         else:
             # Check for specific error cases and return appropriate status codes
@@ -331,6 +341,7 @@ async def ask_question_to_documents(
             context["document_ids"] = [str(doc_id) for doc_id in question_request.document_ids]
         if question_request.manual_ids:
             context["manual_ids"] = [str(manual_id) for manual_id in question_request.manual_ids]
+        context["retrieval_mode"] = question_request.retrieval_mode
         
         # Ask question using KnowledgeIQ
         result = await knowledge_iq.ask_question(
@@ -389,7 +400,9 @@ async def ask_question_to_documents(
                 total_chunks_retrieved=answer_data.get("total_chunks_retrieved", 0),
                 query_type="document-specific",
                 follow_up_questions=follow_up_questions,
-                chat_session_id=chat_session_id
+                chat_session_id=chat_session_id,
+                retrieval_mode=answer_data.get("retrieval_mode", "vector"),
+                retrieval_metadata=answer_data.get("retrieval_metadata"),
             )
         else:
             # Check for specific error cases and return appropriate status codes
@@ -503,6 +516,7 @@ async def ask_question_to_documents_stream(
                 context["document_ids"] = [str(doc_id) for doc_id in question_request.document_ids]
             if question_request.manual_ids:
                 context["manual_ids"] = [str(manual_id) for manual_id in question_request.manual_ids]
+            context["retrieval_mode"] = question_request.retrieval_mode
             
             # Stream answer using KnowledgeIQ
             full_answer = ""

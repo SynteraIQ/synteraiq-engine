@@ -82,6 +82,24 @@ class ContentBlob(MinimalEntity):
         return f"<ContentBlob(id={self.id}, kind={self.kind}, size={self.bytes_size})>"
 
     @property
+    def size_bytes(self) -> int:
+        """Byte size for parser limits; mirrors legacy name (column is `bytes_size`)."""
+        return self.get_content_size()
+
+    @size_bytes.setter
+    def size_bytes(self, value: Optional[int]) -> None:
+        self.bytes_size = value
+
+    @property
+    def content_type(self) -> Optional[str]:
+        """MIME type alias for parsers (column is `mime_type`)."""
+        return self.mime_type
+
+    @content_type.setter
+    def content_type(self, value: Optional[str]) -> None:
+        self.mime_type = value
+
+    @property
     def is_inline(self) -> bool:
         """Check if this blob stores content inline."""
         return self.inline_text is not None

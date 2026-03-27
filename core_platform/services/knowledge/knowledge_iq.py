@@ -254,6 +254,7 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 
                 # Convert AskOutput to dictionary for API compatibility
                 ask_output = result.data
+                meta = result.metadata or {}
                 answer_data = {
                     "answer": ask_output.answer,
                     "citations": ask_output.citations,
@@ -261,7 +262,14 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                     "follow_up_questions": ask_output.follow_up_questions or [],
                     "processing_time_ms": ask_output.processing_time_ms,
                     "context_chunks_used": len(ask_output.citations),
-                    "total_chunks_retrieved": len(ask_output.citations)
+                    "total_chunks_retrieved": meta.get(
+                        "retrieved_chunks", len(ask_output.citations)
+                    ),
+                    "retrieval_mode": meta.get("retrieval_mode", "vector"),
+                    "retrieval_metadata": {
+                        "retrieval_timing_ms": meta.get("retrieval_timing_ms"),
+                        "graph_expansion": meta.get("graph_expansion"),
+                    },
                 }
                 
                 return ServiceResult.success_result(
@@ -861,6 +869,21 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 except Exception as e:
                     logger.error(f"Error deleting vectors from Pinecone: {e}")
                     # Continue anyway - don't fail ingestion if vector deletion fails
+
+                # Remove knowledge graph rows for this document before chunk cleanup
+                try:
+                    from core_platform.repositories.knowledge.graph_repository import (
+                        KnowledgeGraphRepository,
+                    )
+
+                    await KnowledgeGraphRepository(self.session).delete_by_knowledge_item_id(
+                        doc_id
+                    )
+                    logger.info(f"Removed kb_graph rows for document {doc_id} (re-ingest cleanup)")
+                except Exception as graph_clean_err:
+                    logger.warning(
+                        f"Could not clear knowledge graph for {doc_id}: {graph_clean_err}"
+                    )
                 
                 # Delete chunks from PostgreSQL database
                 chunks_deleted = 0
@@ -907,7 +930,10 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 # Check if source_uri is available
                 if not file_path:
                     logger.error(f"No source_uri found for knowledge item {doc_id}")
-                    return ServiceResult.error_result("No file source URI found for document")
+                    return ServiceResult.error_result(
+                        "No file storage URL on this document. "
+                        "If you just uploaded, wait for the file upload to finish, then try ingest again."
+                    )
                 
                 # Handle different storage types
                 if file_path.startswith("s3://"):
@@ -1343,8 +1369,37 @@ class KnowledgeIQ(BaseAuthorizedService, IQCompositionMixin):
                 except Exception as e:
                     logger.error(f"❌ Failed to store embeddings in Pinecone: {e}")
                     # Don't fail the entire ingestion if Pinecone fails
+
+                # Step 6: Knowledge graph extraction (LLM) — non-fatal on failure
+                try:
+                    from core_platform.services.knowledge.graph_extraction_service import (
+                        GraphExtractionService,
+                    )
+
+                    chunks_for_graph = await self.chunk_repo.get_by_knowledge_item_id(doc_id)
+                    graph_summary = await GraphExtractionService(self.session).extract_and_persist_for_document(
+                        knowledge_item_id=doc_id,
+                        chunks=chunks_for_graph,
+                        workspace_id=knowledge_item.workspace_id,
+                        account_id=self.account_id,
+                    )
+                    logger.info(
+                        "Knowledge graph extraction for %s: entities=%s relations=%s batches=%s skipped=%s err=%s",
+                        doc_id,
+                        graph_summary.entities_created,
+                        graph_summary.relations_created,
+                        graph_summary.batches_run,
+                        graph_summary.skipped,
+                        graph_summary.error,
+                    )
+                except Exception as graph_exc:
+                    logger.warning(
+                        "Knowledge graph extraction failed (ingestion continues): %s",
+                        graph_exc,
+                        exc_info=True,
+                    )
                 
-                # Step 6: Indexing (skipped for now)
+                # Step 7: Indexing (skipped for now)
                 logger.info(f"Document {doc_id} processed successfully - indexing skipped")
                 
                 # Update document status using repository
