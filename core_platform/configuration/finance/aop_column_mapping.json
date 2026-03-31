@@ -2,7 +2,7 @@
   "column_mapping": {
     "project_name": {
       "aliases": [
-        "Project Name", "Name", "PROJECT_NAME", "project_name",
+        "Project Name", "Project name", "Name", "PROJECT_NAME", "project_name",
         "Project", "PROJECT", "Project Title", "Title",
         "Description", "Item Description", "Project Description",
         "Work Description", "Activity", "Task", "Item",
@@ -54,7 +54,7 @@
     },
     "type": {
       "aliases": [
-        "Type", "Project Type", "TYPE", "type", "Category",
+        "Type", "Project Type", "TYPE", "type",
         "Project Category", "Investment Type"
       ],
       "required": false,
@@ -133,7 +133,7 @@
     "cost": {
       "aliases": [
         "Cost", "Budget", "Total Cost", "COST", "cost",
-        "Amount", "Total Budget", "Project Cost",
+        "Amount", "Total Budget", "Project Cost", "Total Project Cost",
         "Capital Cost", "CAPEX", "Investment", "Total Amount",
         "Budget (INR)", "Budget (Rs)", "Budget Rs", "Budget Amount",
         "Total Value", "Estimated Cost", "Estimate",
@@ -192,7 +192,7 @@
     },
     "category": {
       "aliases": [
-        "Project Category", "Category", "CATEGORY", "category",
+        "Category", "CATEGORY", "category",
         "Sub Category", "Investment Category"
       ],
       "required": false,
@@ -256,7 +256,11 @@
         "Total for Current B. Plan",
         "Previous Approved B. Plan Total",
         "Bal Project Value",
-        "Balance"
+        "Balance",
+        "Bplan Total",
+        "Bplan",
+        "B. Plan Total",
+        "B Plan Total"
       ]
     }
   },

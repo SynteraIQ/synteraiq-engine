@@ -1299,10 +1299,14 @@ class AOPUploadService(BaseService):
                         fiscal_year = int(year_str)
                     break
 
+            # Skip quarterly columns (Q1/Q2/Q3/Q4) - annual column has the total
+            if not fiscal_year and re.search(r'\bQ[1-4]\b', key_upper):
+                logger.info(f"Skipping quarterly column: '{key}' (annual column has the total)")
+                continue
+
             # Fallback: Try simple patterns if regex didn't match
             if not fiscal_year:
                 for year in range(year_range_start, year_range_end + 1):
-                    # Check for simple patterns: FY2025, FY_2025, FY-2025, 2025
                     simple_patterns = [f'FY{year}', f'FY_{year}', f'FY-{year}', f'FY {year}', f'{year}']
                     if any(pattern in key_upper for pattern in simple_patterns):
                         fiscal_year = year
