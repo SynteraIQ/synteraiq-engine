@@ -11,7 +11,7 @@ Endpoints:
 4. GET /uploads - View upload history
 """
 
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List
 from uuid import UUID
 from fastapi import APIRouter, Query, File, UploadFile, Form, Depends, HTTPException
 from fastapi.responses import StreamingResponse
@@ -230,9 +230,17 @@ async def get_project_insights(
     playbook_slug: str,
     ctx: ResolvedContext = Depends(resolve_context),
     # Filters (same as list endpoint)
-    department: Optional[str] = Query(None, description="Filter by department"),
+    department: Optional[str] = Query(None, description="Legacy: department UUID string or unused name"),
+    department_id: Optional[UUID] = Query(None, description="Filter by department UUID"),
+    department_ids: Optional[List[UUID]] = Query(
+        None,
+        description="Filter by multiple department UUIDs (repeat query param)",
+    ),
     status: Optional[str] = Query(None, description="Filter by status"),
-    fiscal_year: Optional[int] = Query(None, description="Filter by fiscal year"),
+    fiscal_year: Optional[int] = Query(
+        None,
+        description="When set, aggregate only this fiscal year's AOP year rows per project",
+    ),
     # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -260,6 +268,8 @@ async def get_project_insights(
             workspace_id=ctx.workspace_id,
             playbook_id=ctx.playbook_id,
             department_filter=department,
+            department_id=department_id,
+            department_ids=department_ids if department_ids else None,
             status_filter=status,
             fiscal_year_filter=fiscal_year
         )

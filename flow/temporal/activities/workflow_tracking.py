@@ -331,7 +331,7 @@ async def initialize_step_runs_activity(data: Dict[str, Any]) -> None:
 
             step_run = StepRun(
                 workflow_run_id=workflow_run_id,
-                step_id=step_id,
+                step_definition_id=step_id,
                 step_name=step["name"],
                 step_type=step.get("type", "action"),
                 status="pending",

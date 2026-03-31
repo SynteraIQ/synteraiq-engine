@@ -717,17 +717,26 @@ class AOPMapper(BaseDisplayMapper):
         total_budget_abs = Decimal(str(data.get('total_budget', 0.0)))
         total_actuals_abs = Decimal(str(data.get('total_actuals', 0.0)))
         total_balance_abs = Decimal(str(data.get('total_balance', 0.0)))
+        total_allocated_abs = Decimal(str(data.get('total_allocated', 0.0)))
+        total_reserved_abs = Decimal(str(data.get('total_reserved', 0.0)))
+        total_available_abs = Decimal(str(data.get('total_available', 0.0)))
 
         total_budget_fields = cls.build_amount_fields('total_budget', amount_abs=total_budget_abs, currency_unit=display_unit)
         total_actuals_fields = cls.build_amount_fields('total_actuals', amount_abs=total_actuals_abs, currency_unit=display_unit)
         total_balance_fields = cls.build_amount_fields('total_balance', amount_abs=total_balance_abs, currency_unit=display_unit)
+        total_allocated_fields = cls.build_amount_fields('total_allocated', amount_abs=total_allocated_abs, currency_unit=display_unit)
+        total_reserved_fields = cls.build_amount_fields('total_reserved', amount_abs=total_reserved_abs, currency_unit=display_unit)
+        total_available_fields = cls.build_amount_fields('total_available', amount_abs=total_available_abs, currency_unit=display_unit)
 
         response = {
-            # Raw values
+            # Raw values (absolute rupees)
             'total_projects': data.get('total_projects', 0),
             'total_budget': data.get('total_budget', 0.0),
             'total_actuals': data.get('total_actuals', 0.0),
             'total_balance': data.get('total_balance', 0.0),
+            'total_allocated': data.get('total_allocated', 0.0),
+            'total_reserved': data.get('total_reserved', 0.0),
+            'total_available': data.get('total_available', 0.0),
             'currency': currency,
 
             # Display values (formatted from display units)
@@ -743,6 +752,21 @@ class AOPMapper(BaseDisplayMapper):
             ),
             'total_balance_display': cls.format_currency(
                 float(total_balance_fields.get('total_balance_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
+            'total_allocated_display': cls.format_currency(
+                float(total_allocated_fields.get('total_allocated_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
+            'total_reserved_display': cls.format_currency(
+                float(total_reserved_fields.get('total_reserved_display_value', 0.0)),
+                currency=currency,
+                value_is_display_unit=True
+            ),
+            'total_available_display': cls.format_currency(
+                float(total_available_fields.get('total_available_display_value', 0.0)),
                 currency=currency,
                 value_is_display_unit=True
             ),
@@ -772,10 +796,16 @@ class AOPMapper(BaseDisplayMapper):
             budget_abs = Decimal(str(info['budget']))
             actuals_abs = Decimal(str(info['actuals']))
             balance_abs = Decimal(str(info['balance']))
+            alloc_abs = Decimal(str(info.get('allocated', 0.0)))
+            res_abs = Decimal(str(info.get('reserved', 0.0)))
+            avail_abs = Decimal(str(info.get('available', 0.0)))
 
             budget_fields = cls.build_amount_fields('budget', amount_abs=budget_abs, currency_unit=display_unit)
             actuals_fields = cls.build_amount_fields('actuals', amount_abs=actuals_abs, currency_unit=display_unit)
             balance_fields = cls.build_amount_fields('balance', amount_abs=balance_abs, currency_unit=display_unit)
+            alloc_fields = cls.build_amount_fields('allocated', amount_abs=alloc_abs, currency_unit=display_unit)
+            res_fields = cls.build_amount_fields('reserved', amount_abs=res_abs, currency_unit=display_unit)
+            avail_fields = cls.build_amount_fields('available', amount_abs=avail_abs, currency_unit=display_unit)
 
             department_budgets.append({
                 'department_name': dept_name,
@@ -794,6 +824,24 @@ class AOPMapper(BaseDisplayMapper):
                 'balance': info['balance'],
                 'balance_display': cls.format_currency(
                     float(balance_fields.get('balance_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
+                'allocated': float(alloc_abs),
+                'allocated_display': cls.format_currency(
+                    float(alloc_fields.get('allocated_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
+                'reserved': float(res_abs),
+                'reserved_display': cls.format_currency(
+                    float(res_fields.get('reserved_display_value', 0.0)),
+                    currency=currency,
+                    value_is_display_unit=True
+                ),
+                'available': float(avail_abs),
+                'available_display': cls.format_currency(
+                    float(avail_fields.get('available_display_value', 0.0)),
                     currency=currency,
                     value_is_display_unit=True
                 ),

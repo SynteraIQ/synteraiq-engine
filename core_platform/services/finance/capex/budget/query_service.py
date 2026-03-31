@@ -145,19 +145,60 @@ class BudgetQueryService(BaseService):
         Aggregate allocations by project across all fiscal years.
         Returns total budget + per-year breakdown for each project.
         """
-        from collections import defaultdict
-
         # Group by project
         project_data: Dict[str, Dict[str, Any]] = {}
         all_fiscal_years: set = set()
+
+        def _fy_bucket() -> Dict[str, Decimal]:
+            return {
+                "budget": Decimal("0"),
+                "allocated": Decimal("0"),
+                "reserved": Decimal("0"),
+                "available": Decimal("0"),
+            }
+
+        grand_aop_budget = Decimal("0")
+        grand_aop_allocated = Decimal("0")
+        grand_aop_reserved = Decimal("0")
+        grand_aop_available = Decimal("0")
+        grand_non_budget = Decimal("0")
+        grand_non_allocated = Decimal("0")
+        grand_non_reserved = Decimal("0")
+        grand_non_available = Decimal("0")
+        fy_aop_totals: Dict[int, Dict[str, Decimal]] = {}
+        fy_non_totals: Dict[int, Dict[str, Decimal]] = {}
 
         for allocation in allocations:
             project = allocation.aop_project
             department = allocation.department or (project.department_entity if project else None)
             project_id = str(allocation.aop_project_id) if allocation.aop_project_id else str(allocation.id)
             fy = allocation.fiscal_year
+            is_aop_linked = allocation.aop_project_id is not None
 
             all_fiscal_years.add(fy)
+
+            if is_aop_linked:
+                grand_aop_budget += allocation.total_budget
+                grand_aop_allocated += allocation.allocated_amount
+                grand_aop_reserved += allocation.reserved
+                grand_aop_available += allocation.available_budget
+                if fy not in fy_aop_totals:
+                    fy_aop_totals[fy] = _fy_bucket()
+                fy_aop_totals[fy]["budget"] += allocation.total_budget
+                fy_aop_totals[fy]["allocated"] += allocation.allocated_amount
+                fy_aop_totals[fy]["reserved"] += allocation.reserved
+                fy_aop_totals[fy]["available"] += allocation.available_budget
+            else:
+                grand_non_budget += allocation.total_budget
+                grand_non_allocated += allocation.allocated_amount
+                grand_non_reserved += allocation.reserved
+                grand_non_available += allocation.available_budget
+                if fy not in fy_non_totals:
+                    fy_non_totals[fy] = _fy_bucket()
+                fy_non_totals[fy]["budget"] += allocation.total_budget
+                fy_non_totals[fy]["allocated"] += allocation.allocated_amount
+                fy_non_totals[fy]["reserved"] += allocation.reserved
+                fy_non_totals[fy]["available"] += allocation.available_budget
 
             if project_id not in project_data:
                 project_data[project_id] = {
@@ -244,9 +285,11 @@ class BudgetQueryService(BaseService):
                 "years": data["years"],
             })
 
-        # Build per-FY summary with display values
+        # Build per-FY summary with display values (+ AOP-linked vs non-project split)
         summary_by_fiscal_year: Dict[int, Dict[str, Any]] = {}
         for fy, totals in fy_totals.items():
+            aop = fy_aop_totals.get(fy) or _fy_bucket()
+            non = fy_non_totals.get(fy) or _fy_bucket()
             summary_by_fiscal_year[fy] = {
                 "total_budget": float(totals["budget"]),
                 "total_allocated": float(totals["allocated"]),
@@ -256,6 +299,22 @@ class BudgetQueryService(BaseService):
                 "total_allocated_display": _format_lacs(totals["allocated"]),
                 "total_reserved_display": _format_lacs(totals["reserved"]),
                 "total_available_display": _format_lacs(totals["available"]),
+                "total_budget_aop_projects": float(aop["budget"]),
+                "total_allocated_aop_projects": float(aop["allocated"]),
+                "total_reserved_aop_projects": float(aop["reserved"]),
+                "total_available_aop_projects": float(aop["available"]),
+                "total_budget_aop_projects_display": _format_lacs(aop["budget"]),
+                "total_allocated_aop_projects_display": _format_lacs(aop["allocated"]),
+                "total_reserved_aop_projects_display": _format_lacs(aop["reserved"]),
+                "total_available_aop_projects_display": _format_lacs(aop["available"]),
+                "total_budget_non_project": float(non["budget"]),
+                "total_allocated_non_project": float(non["allocated"]),
+                "total_reserved_non_project": float(non["reserved"]),
+                "total_available_non_project": float(non["available"]),
+                "total_budget_non_project_display": _format_lacs(non["budget"]),
+                "total_allocated_non_project_display": _format_lacs(non["allocated"]),
+                "total_reserved_non_project_display": _format_lacs(non["reserved"]),
+                "total_available_non_project_display": _format_lacs(non["available"]),
             }
 
         # Sort
@@ -283,6 +342,8 @@ class BudgetQueryService(BaseService):
                 "total_count": total_count,
                 "fiscal_years": sorted(all_fiscal_years),
                 "summary": {
+                    # INR CapEx: numeric amounts are stored in lakhs (see BudgetAllocation entity).
+                    "amount_unit": "LACS",
                     # All years aggregated
                     "total_budget": float(grand_total_budget),
                     "total_allocated": float(grand_total_allocated),
@@ -292,6 +353,23 @@ class BudgetQueryService(BaseService):
                     "total_allocated_display": _format_lacs(grand_total_allocated),
                     "total_reserved_display": _format_lacs(grand_total_reserved),
                     "total_available_display": _format_lacs(grand_total_available),
+                    # Split: rows linked to an AOP project vs department / playbook-only pool
+                    "total_budget_aop_projects": float(grand_aop_budget),
+                    "total_allocated_aop_projects": float(grand_aop_allocated),
+                    "total_reserved_aop_projects": float(grand_aop_reserved),
+                    "total_available_aop_projects": float(grand_aop_available),
+                    "total_budget_aop_projects_display": _format_lacs(grand_aop_budget),
+                    "total_allocated_aop_projects_display": _format_lacs(grand_aop_allocated),
+                    "total_reserved_aop_projects_display": _format_lacs(grand_aop_reserved),
+                    "total_available_aop_projects_display": _format_lacs(grand_aop_available),
+                    "total_budget_non_project": float(grand_non_budget),
+                    "total_allocated_non_project": float(grand_non_allocated),
+                    "total_reserved_non_project": float(grand_non_reserved),
+                    "total_available_non_project": float(grand_non_available),
+                    "total_budget_non_project_display": _format_lacs(grand_non_budget),
+                    "total_allocated_non_project_display": _format_lacs(grand_non_allocated),
+                    "total_reserved_non_project_display": _format_lacs(grand_non_reserved),
+                    "total_available_non_project_display": _format_lacs(grand_non_available),
                     # Per-FY breakdown for summary cards
                     "by_fiscal_year": summary_by_fiscal_year,
                 },
@@ -310,12 +388,30 @@ class BudgetQueryService(BaseService):
         total_allocated = Decimal("0")
         total_reserved = Decimal("0")
         total_available = Decimal("0")
+        aop_budget = Decimal("0")
+        aop_allocated = Decimal("0")
+        aop_reserved = Decimal("0")
+        aop_available = Decimal("0")
+        non_budget = Decimal("0")
+        non_allocated = Decimal("0")
+        non_reserved = Decimal("0")
+        non_available = Decimal("0")
 
         for allocation in allocations:
             total_budget += allocation.total_budget
             total_allocated += allocation.allocated_amount
             total_reserved += allocation.reserved
             total_available += allocation.available_budget
+            if allocation.aop_project_id is not None:
+                aop_budget += allocation.total_budget
+                aop_allocated += allocation.allocated_amount
+                aop_reserved += allocation.reserved
+                aop_available += allocation.available_budget
+            else:
+                non_budget += allocation.total_budget
+                non_allocated += allocation.allocated_amount
+                non_reserved += allocation.reserved
+                non_available += allocation.available_budget
 
         # Paginate
         total_count = len(allocations)
@@ -377,6 +473,22 @@ class BudgetQueryService(BaseService):
                 "total_allocated_display": _format_lacs(total_allocated),
                 "total_reserved_display": _format_lacs(total_reserved),
                 "total_available_display": _format_lacs(total_available),
+                "total_budget_aop_projects": float(aop_budget),
+                "total_allocated_aop_projects": float(aop_allocated),
+                "total_reserved_aop_projects": float(aop_reserved),
+                "total_available_aop_projects": float(aop_available),
+                "total_budget_aop_projects_display": _format_lacs(aop_budget),
+                "total_allocated_aop_projects_display": _format_lacs(aop_allocated),
+                "total_reserved_aop_projects_display": _format_lacs(aop_reserved),
+                "total_available_aop_projects_display": _format_lacs(aop_available),
+                "total_budget_non_project": float(non_budget),
+                "total_allocated_non_project": float(non_allocated),
+                "total_reserved_non_project": float(non_reserved),
+                "total_available_non_project": float(non_available),
+                "total_budget_non_project_display": _format_lacs(non_budget),
+                "total_allocated_non_project_display": _format_lacs(non_allocated),
+                "total_reserved_non_project_display": _format_lacs(non_reserved),
+                "total_available_non_project_display": _format_lacs(non_available),
             }
 
         return ServiceResult.success_result(
@@ -385,6 +497,7 @@ class BudgetQueryService(BaseService):
                 "allocations": allocations_data,
                 "total_count": total_count,
                 "summary": {
+                    "amount_unit": "LACS",
                     "total_budget": float(total_budget),
                     "total_allocated": float(total_allocated),
                     "total_reserved": float(total_reserved),
@@ -393,6 +506,22 @@ class BudgetQueryService(BaseService):
                     "total_allocated_display": _format_lacs(total_allocated),
                     "total_reserved_display": _format_lacs(total_reserved),
                     "total_available_display": _format_lacs(total_available),
+                    "total_budget_aop_projects": float(aop_budget),
+                    "total_allocated_aop_projects": float(aop_allocated),
+                    "total_reserved_aop_projects": float(aop_reserved),
+                    "total_available_aop_projects": float(aop_available),
+                    "total_budget_aop_projects_display": _format_lacs(aop_budget),
+                    "total_allocated_aop_projects_display": _format_lacs(aop_allocated),
+                    "total_reserved_aop_projects_display": _format_lacs(aop_reserved),
+                    "total_available_aop_projects_display": _format_lacs(aop_available),
+                    "total_budget_non_project": float(non_budget),
+                    "total_allocated_non_project": float(non_allocated),
+                    "total_reserved_non_project": float(non_reserved),
+                    "total_available_non_project": float(non_available),
+                    "total_budget_non_project_display": _format_lacs(non_budget),
+                    "total_allocated_non_project_display": _format_lacs(non_allocated),
+                    "total_reserved_non_project_display": _format_lacs(non_reserved),
+                    "total_available_non_project_display": _format_lacs(non_available),
                     "by_fiscal_year": summary_by_fiscal_year,
                 },
             },

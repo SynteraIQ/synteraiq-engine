@@ -148,7 +148,7 @@ class WorkflowRunRepository(BaseRepository[WorkflowRun]):
             step_run = StepRun(
                 id=uuid4(),
                 workflow_run_id=workflow_run_id,
-                step_id=step_def.get('id'),
+                step_definition_id=step_def.get('id'),
                 step_name=step_def.get('name', 'Step'),
                 step_type=step_def.get('type', 'action'),
                 status=STEP_STATUS_PENDING,

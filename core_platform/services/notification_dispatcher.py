@@ -10,10 +10,9 @@ Respects user preferences and provides unified notification API.
 """
 
 from __future__ import annotations
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 from uuid import UUID
 import logging
-import asyncio
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -255,6 +254,318 @@ class NotificationDispatcher(BaseService):
             "success": success_count > 0,
             "message": f"Dispatched to {success_count}/{total_count} recipients",
             "results": results
+        }
+
+    async def dispatch_approval_assigned_with_submitter_cc(
+        self,
+        *,
+        to_user_ids: List[UUID],
+        submitter_user_id: Optional[UUID],
+        context: Dict[str, Any],
+        subject: str,
+        message: str,
+        notification_type: NotificationType = NotificationType.APPROVAL_ASSIGNED,
+        channels: Optional[List[NotificationChannel]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Approver notification: one Mail API call with all approvers in To and submitter in Cc.
+
+        In-app and Teams remain per approver. Respects each approver's notification preferences.
+        Submitter is Cc on email only when notifications are enabled and their address is not
+        already a To recipient.
+        """
+        if not to_user_ids:
+            logger.warning(
+                "dispatch_approval_assigned_with_submitter_cc: no recipients (type=%s)",
+                notification_type.value,
+            )
+            return {"success": False, "message": "No recipients", "results": []}
+
+        all_channels = channels or default_notification_channels()
+        ch_list = [c.value for c in all_channels]
+        logger.info(
+            "dispatch_approval_assigned_with_submitter_cc: type=%s approvers=%s channels=%s",
+            notification_type.value,
+            len(to_user_ids),
+            ch_list,
+        )
+
+        ordered: List[UUID] = []
+        uid_to_entry: Dict[UUID, Dict[str, Any]] = {}
+        for uid in to_user_ids:
+            ordered.append(uid)
+            uid_to_entry[uid] = {
+                "recipient_id": str(uid),
+                "success": False,
+                "channels": {},
+            }
+
+        batch_pairs: List[Tuple[UUID, str]] = []
+        first_approver_display: Optional[str] = None
+
+        for uid in ordered:
+            entry = uid_to_entry[uid]
+            prefs = await self.preferences_repo.get_or_create_for_user(uid)
+            if not prefs.notifications_enabled:
+                logger.info(
+                    "Notification not sent: user=%s type=%s reason=notifications_master_disabled",
+                    uid,
+                    notification_type.value,
+                )
+                entry["reason"] = "notifications_disabled"
+                await self._record_delivery_log(
+                    recipient_id=uid,
+                    notification_type=notification_type,
+                    channel="dispatch",
+                    status="skipped",
+                    detail_message="notifications_master_disabled",
+                    context=context,
+                )
+                continue
+
+            user = await self.user_repo.get_by_id(uid)
+            if not user:
+                logger.warning(
+                    "Notification not sent: user=%s type=%s reason=user_not_found",
+                    uid,
+                    notification_type.value,
+                )
+                entry["reason"] = "user_not_found"
+                await self._record_delivery_log(
+                    recipient_id=uid,
+                    notification_type=notification_type,
+                    channel="dispatch",
+                    status="skipped",
+                    detail_message="user_not_found",
+                    context=context,
+                )
+                continue
+
+            for channel in all_channels:
+                if not prefs.is_channel_enabled(channel.value):
+                    entry["channels"][channel.value] = {"sent": False, "reason": "disabled"}
+                    await self._record_delivery_log(
+                        recipient_id=uid,
+                        notification_type=notification_type,
+                        channel=channel.value,
+                        status="skipped",
+                        detail_message="user_pref_disabled",
+                        context=context,
+                    )
+                    continue
+
+                try:
+                    if channel == NotificationChannel.EMAIL:
+                        to_addr = (user.email or "").strip()
+                        if not to_addr:
+                            entry["channels"]["email"] = {"sent": False, "reason": "no_email"}
+                            await self._record_delivery_log(
+                                recipient_id=uid,
+                                notification_type=notification_type,
+                                channel="email",
+                                status="skipped",
+                                detail_message="no_email",
+                                context=context,
+                            )
+                            continue
+                        batch_pairs.append((uid, to_addr))
+                        if first_approver_display is None:
+                            first_approver_display = (
+                                getattr(user, "display_name", None)
+                                or getattr(user, "full_name", None)
+                                or to_addr
+                            )
+                    elif channel == NotificationChannel.IN_APP:
+                        result = await self._send_in_app(
+                            user_id=uid,
+                            notification_type=notification_type,
+                            title=subject,
+                            message=message,
+                            context=context,
+                        )
+                        entry["channels"]["in_app"] = result
+                        _ok = bool(result.get("sent") or result.get("success", False))
+                        await self._record_delivery_log(
+                            recipient_id=uid,
+                            notification_type=notification_type,
+                            channel="in_app",
+                            status="sent" if _ok else "failed",
+                            detail_message=result.get("notification_id"),
+                            context=context,
+                        )
+                    elif channel == NotificationChannel.TEAMS:
+                        result = await self._send_teams(
+                            notification_type=notification_type,
+                            title=subject,
+                            message=message,
+                            context=context,
+                        )
+                        entry["channels"]["teams"] = result
+                        _tok = bool(result.get("sent") or result.get("success", False))
+                        await self._record_delivery_log(
+                            recipient_id=uid,
+                            notification_type=notification_type,
+                            channel="teams",
+                            status="sent" if _tok else "failed",
+                            detail_message=None,
+                            context=context,
+                        )
+                except Exception as e:
+                    logger.error(
+                        "dispatch_approval_assigned_with_submitter_cc channel error user=%s ch=%s: %s",
+                        uid,
+                        channel.value,
+                        e,
+                        exc_info=True,
+                    )
+                    entry["channels"][channel.value] = {"sent": False, "error": str(e)}
+                    await self._record_delivery_log(
+                        recipient_id=uid,
+                        notification_type=notification_type,
+                        channel=channel.value,
+                        status="failed",
+                        detail_message=str(e),
+                        context=context,
+                    )
+
+        email_channel_on = NotificationChannel.EMAIL in all_channels
+        if email_channel_on and not batch_pairs and ordered:
+            logger.warning(
+                "approval_assigned batch_email: no approvers qualified for email "
+                "(prefs off, no address, or channel disabled) workflow_run_id=%s step_id=%s approver_count=%s",
+                context.get("workflow_run_id"),
+                context.get("step_id"),
+                len(ordered),
+            )
+
+        if batch_pairs:
+            to_list: List[str] = []
+            to_lower_seen: set[str] = set()
+            for _, em in batch_pairs:
+                lk = em.lower()
+                if lk in to_lower_seen:
+                    continue
+                to_lower_seen.add(lk)
+                to_list.append(em)
+
+            unique_to_count = len(to_list)
+            greeting = (
+                (first_approver_display or "there")
+                if unique_to_count == 1
+                else "Team"
+            )
+
+            cc_list: List[str] = []
+            cc_skip_reason: Optional[str] = None
+            if submitter_user_id:
+                sp = await self.preferences_repo.get_or_create_for_user(submitter_user_id)
+                if not sp.notifications_enabled:
+                    cc_skip_reason = "submitter_notifications_master_disabled"
+                else:
+                    su = await self.user_repo.get_by_id(submitter_user_id)
+                    cc_addr = (su.email or "").strip() if su else ""
+                    if not su:
+                        cc_skip_reason = "submitter_user_not_found"
+                    elif not cc_addr:
+                        cc_skip_reason = "submitter_no_email"
+                    elif cc_addr.lower() in to_lower_seen:
+                        cc_skip_reason = "submitter_already_in_to"
+                    else:
+                        cc_list.append(cc_addr)
+            else:
+                cc_skip_reason = "no_submitter_id"
+
+            logger.info(
+                "approval_assigned batch_email_send workflow_run_id=%s step_id=%s "
+                "to_unique=%s to_user_rows=%s cc_count=%s cc_skip=%s",
+                context.get("workflow_run_id"),
+                context.get("step_id"),
+                unique_to_count,
+                len(batch_pairs),
+                len(cc_list),
+                cc_skip_reason or "cc_ok",
+            )
+
+            html_content = self._build_email_html(
+                notification_type=notification_type,
+                title=subject,
+                message=message,
+                user_name=greeting,
+                context=context,
+            )
+            prefixed_subject = f"[SynteraIQ CapEx] {subject}"
+            batch_result = await self.email_service.send_email_batch(
+                to_emails=to_list,
+                subject=prefixed_subject,
+                html_content=html_content,
+                text_content=message,
+                template_type=notification_type.value,
+                cc_emails=cc_list if cc_list else None,
+                attachments=None,
+            )
+            msg_id = batch_result.get("message_id")
+            batch_ok = bool(batch_result.get("success"))
+            if batch_ok:
+                logger.info(
+                    "approval_assigned batch_email_result ok workflow_run_id=%s message_id=%s",
+                    context.get("workflow_run_id"),
+                    msg_id,
+                )
+            else:
+                logger.warning(
+                    "approval_assigned batch_email_result failed workflow_run_id=%s err=%s",
+                    context.get("workflow_run_id"),
+                    (batch_result.get("message") or "")[:500],
+                )
+            for buid, _bem in batch_pairs:
+                ent = uid_to_entry[buid]
+                if batch_ok:
+                    ent["channels"]["email"] = {
+                        "sent": True,
+                        "message_id": msg_id,
+                        "provider": batch_result.get("provider") or "mail_api",
+                    }
+                    await self._record_delivery_log(
+                        recipient_id=buid,
+                        notification_type=notification_type,
+                        channel="email",
+                        status="sent",
+                        detail_message=msg_id,
+                        context=context,
+                    )
+                else:
+                    detail = (batch_result.get("message") or "email_send_failed")[:4000]
+                    ent["channels"]["email"] = {
+                        "sent": False,
+                        "message": detail,
+                    }
+                    await self._record_delivery_log(
+                        recipient_id=buid,
+                        notification_type=notification_type,
+                        channel="email",
+                        status="failed",
+                        detail_message=detail,
+                        context=context,
+                    )
+
+        for uid in ordered:
+            ent = uid_to_entry[uid]
+            ent["success"] = any(
+                bool(r.get("sent") or r.get("success"))
+                for r in (ent.get("channels") or {}).values()
+            )
+
+        results = [uid_to_entry[u] for u in ordered]
+        success_count = sum(1 for r in results if r.get("success"))
+        logger.info(
+            "dispatch_approval_assigned_with_submitter_cc end: ok=%s/%s",
+            success_count,
+            len(results),
+        )
+        return {
+            "success": success_count > 0,
+            "message": f"Dispatched to {success_count}/{len(results)} recipients",
+            "results": results,
         }
 
     async def _dispatch_to_recipient(

@@ -299,6 +299,136 @@ class EmailService(BaseService):
             attachments=attachments,
         )
 
+    async def send_email_batch(
+        self,
+        to_emails: List[str],
+        subject: str,
+        html_content: str,
+        text_content: str,
+        template_type: str,
+        cc_emails: Optional[List[str]] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Send one Mail API request with multiple To addresses and optional Cc.
+
+        Does not raise on provider failure; returns a dict with success flag.
+        """
+        seen_to: set[str] = set()
+        to_norm: List[str] = []
+        for addr in to_emails:
+            a = (addr or "").strip()
+            if not a:
+                continue
+            key = a.lower()
+            if key in seen_to:
+                continue
+            seen_to.add(key)
+            to_norm.append(a)
+
+        cc_norm: List[str] = []
+        cc_seen: set[str] = set()
+        if cc_emails:
+            for addr in cc_emails:
+                a = (addr or "").strip()
+                if not a:
+                    continue
+                lk = a.lower()
+                if lk in seen_to or lk in cc_seen:
+                    continue
+                cc_seen.add(lk)
+                cc_norm.append(a)
+
+        if not to_norm:
+            return {
+                "success": False,
+                "message": "No valid To addresses",
+                "message_id": None,
+                "provider": None,
+            }
+
+        if not self.mail_api_enabled:
+            msg = "Mail API not configured. Set MAIL_API_URL or unset MAIL_API_DISABLE."
+            logger.error(msg)
+            return {
+                "success": False,
+                "message": msg,
+                "message_id": None,
+                "provider": None,
+            }
+
+        logger.info(
+            "EmailService.send_email_batch: to_count=%s cc_count=%s template=%s",
+            len(to_norm),
+            len(cc_norm),
+            template_type,
+        )
+
+        from core_platform.services.mail_api_client import send_mail as mail_api_send
+
+        if not subject:
+            return {
+                "success": False,
+                "message": "Subject is required",
+                "message_id": None,
+                "provider": None,
+            }
+        if not html_content and not text_content:
+            return {
+                "success": False,
+                "message": "Either HTML or text content is required",
+                "message_id": None,
+                "provider": None,
+            }
+
+        message = html_content if html_content else text_content
+        attach_tuples: Optional[List[tuple]] = None
+        if attachments:
+            attach_tuples = []
+            for a in attachments:
+                content = a.get("content")
+                if isinstance(content, str):
+                    import base64
+
+                    content = base64.b64decode(content)
+                elif not isinstance(content, bytes):
+                    continue
+                filename = a.get("filename", "attachment")
+                attach_tuples.append((filename, content))
+
+        try:
+            result = await mail_api_send(
+                to=to_norm,
+                subject=subject,
+                message=message,
+                cc=cc_norm if cc_norm else None,
+                bcc=None,
+                attachments=attach_tuples,
+            )
+        except Exception as e:
+            logger.error("Mail API batch send exception: %s", e, exc_info=True)
+            return {
+                "success": False,
+                "message": str(e),
+                "message_id": None,
+                "provider": None,
+            }
+
+        if not result.get("success"):
+            return {
+                "success": False,
+                "message": result.get("error", "Mail API delivery failed"),
+                "message_id": None,
+                "provider": None,
+            }
+
+        return {
+            "success": True,
+            "message": "Email sent successfully via Mail API",
+            "message_id": result.get("message_id"),
+            "provider": "mail_api",
+        }
+
     async def _send_via_mail_api(
         self,
         to_email: str,

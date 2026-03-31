@@ -799,6 +799,31 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 errors=[f"Database error: {str(e)}"]
             )
 
+    @staticmethod
+    def _insight_year_rollups(project: Any, fiscal_year_filter: Optional[int]) -> tuple:
+        """
+        Aggregate amounts from AOPProjectYear rows (absolute rupees).
+
+        When fiscal_year_filter is set, only that FY contributes; otherwise all years.
+        """
+        from decimal import Decimal as D
+
+        years = list(project.years or [])
+        if fiscal_year_filter is not None:
+            years = [y for y in years if y.fiscal_year == fiscal_year_filter]
+        budget = D("0")
+        actuals = D("0")
+        allocated = D("0")
+        reserved = D("0")
+        for y in years:
+            budget += D(str(y.planned or 0))
+            actuals += D(str(y.actuals_till_date or 0))
+            allocated += D(str(y.allocated_amount or 0))
+            reserved += D(str(y.reserved_amount or 0))
+        balance = budget - actuals
+        # Portfolio / rollups: available = planned − allocated − reserved (same slice of years)
+        return budget, actuals, balance, allocated, reserved
+
     async def get_insights(
         self,
         account_id: UUID,
@@ -806,7 +831,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         playbook_id: Optional[UUID] = None,
         department_filter: Optional[str] = None,
         status_filter: Optional[str] = None,
-        fiscal_year_filter: Optional[int] = None
+        fiscal_year_filter: Optional[int] = None,
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get aggregated insights for projects.
@@ -814,29 +841,44 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         BUSINESS LOGIC ONLY - no formatting!
         Mapper handles all display formatting.
 
+        Totals are summed from AOPProjectYear (planned, actuals, allocated, reserved).
+        total_available is total_budget − total_allocated − total_reserved (not a sum of row fields).
+        Amounts are absolute rupees.
+
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace filter
             playbook_id: Optional playbook filter
-            department_filter: Optional department filter
+            department_filter: Legacy; if a UUID string, used as dept_id
+            department_id: Filter by single department UUID
+            department_ids: Filter by multiple department UUIDs (e.g. user's accessible set)
             status_filter: Optional status filter
-            fiscal_year_filter: Optional fiscal year filter
+            fiscal_year_filter: When set, aggregates only that fiscal year's rows per project
 
         Returns:
             ServiceResult with aggregated data (raw numbers, no formatting)
         """
         try:
-            # Get all projects with filters (no pagination for insights)
-            projects = await self._project_repo.list_by_account(
+            list_kw: Dict[str, Any] = dict(
                 account_id=account_id,
                 workspace_id=workspace_id,
                 playbook_id=playbook_id,
-                dept_id=department_filter,
                 status=status_filter,
                 fiscal_year=fiscal_year_filter,
-                limit=10000,  # High limit to get all projects
-                offset=0
+                limit=10000,
+                offset=0,
             )
+            if department_ids:
+                list_kw["dept_ids"] = department_ids
+            elif department_id is not None:
+                list_kw["dept_id"] = department_id
+            elif department_filter:
+                try:
+                    list_kw["dept_id"] = UUID(str(department_filter))
+                except (ValueError, TypeError):
+                    pass
+
+            projects = await self._project_repo.list_by_account(**list_kw)
 
             if not projects:
                 return ServiceResult.success_result(
@@ -846,54 +888,71 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         'total_budget': 0.0,
                         'total_actuals': 0.0,
                         'total_balance': 0.0,
+                        'total_allocated': 0.0,
+                        'total_reserved': 0.0,
+                        'total_available': 0.0,
                         'currency': 'INR',
                         'status_breakdown': {},
                         'department_budgets': {}
                     }
                 )
 
-            # BUSINESS LOGIC: Calculate aggregates
             total_budget = 0.0
             total_actuals = 0.0
             total_balance = 0.0
-            status_breakdown = {}
-            department_budgets = {}
+            total_allocated = 0.0
+            total_reserved = 0.0
+            status_breakdown: Dict[str, Any] = {}
+            department_budgets: Dict[str, Any] = {}
 
             for project in projects:
-                # Sum budgets (use @property methods which calculate from years)
-                budget = float(project.total_budget or 0)
-                actuals = float(project.total_actuals or 0)
-                balance = budget - actuals
+                b, act, bal, alloc, res = self._insight_year_rollups(
+                    project, fiscal_year_filter
+                )
+                budget_f = float(b)
+                actuals_f = float(act)
+                balance_f = float(bal)
+                alloc_f = float(alloc)
+                res_f = float(res)
 
-                total_budget += budget
-                total_actuals += actuals
-                total_balance += balance
+                total_budget += budget_f
+                total_actuals += actuals_f
+                total_balance += balance_f
+                total_allocated += alloc_f
+                total_reserved += res_f
 
-                # Status breakdown
                 status = project.status or 'unknown'
                 if status not in status_breakdown:
                     status_breakdown[status] = {'count': 0, 'budget': 0.0}
                 status_breakdown[status]['count'] += 1
-                status_breakdown[status]['budget'] += budget
+                status_breakdown[status]['budget'] += budget_f
 
-                # Department breakdown (use relationship - already eager loaded by repository)
                 dept = project.department_entity.name if project.department_entity else 'Unknown'
                 if dept not in department_budgets:
                     department_budgets[dept] = {
                         'budget': 0.0,
                         'actuals': 0.0,
                         'balance': 0.0,
+                        'allocated': 0.0,
+                        'reserved': 0.0,
+                        'available': 0.0,
                         'count': 0
                     }
-                department_budgets[dept]['budget'] += budget
-                department_budgets[dept]['actuals'] += actuals
-                department_budgets[dept]['balance'] += balance
+                department_budgets[dept]['budget'] += budget_f
+                department_budgets[dept]['actuals'] += actuals_f
+                department_budgets[dept]['balance'] += balance_f
+                department_budgets[dept]['allocated'] += alloc_f
+                department_budgets[dept]['reserved'] += res_f
                 department_budgets[dept]['count'] += 1
 
-            # Get currency from first project (all should be same currency within workspace)
+            total_available = total_budget - total_allocated - total_reserved
+            for dept_info in department_budgets.values():
+                dept_info['available'] = (
+                    dept_info['budget'] - dept_info['allocated'] - dept_info['reserved']
+                )
+
             currency = projects[0].currency if hasattr(projects[0], 'currency') and projects[0].currency else 'INR'
 
-            # Return RAW data - mapper will add _display fields
             return ServiceResult.success_result(
                 message=f"Calculated insights for {len(projects)} projects",
                 data={
@@ -901,6 +960,9 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     'total_budget': total_budget,
                     'total_actuals': total_actuals,
                     'total_balance': total_balance,
+                    'total_allocated': total_allocated,
+                    'total_reserved': total_reserved,
+                    'total_available': total_available,
                     'currency': currency,
                     'status_breakdown': status_breakdown,
                     'department_budgets': department_budgets

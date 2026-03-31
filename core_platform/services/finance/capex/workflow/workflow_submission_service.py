@@ -305,33 +305,7 @@ class WorkflowSubmissionService(BaseService):
                     exc_info=True,
                 )
 
-            try:
-                from core_platform.entities.core.notification_types import NotificationType
-                from core_platform.services.notification_dispatcher import send_notification
-
-                submitter_id = proposal.submitted_by or submitted_by
-                if submitter_id:
-                    body = (
-                        f'Your proposal "{proposal.name}" ({proposal.proposal_no}) was submitted successfully '
-                        f"and is now in the approval workflow."
-                    )
-                    await send_notification(
-                        session=self.session,
-                        notification_type=NotificationType.PROPOSAL_SUBMITTED,
-                        recipients=[submitter_id],
-                        context={
-                            "proposal_no": proposal.proposal_no,
-                            "proposal_name": proposal.name,
-                            "proposal_id": str(proposal.id),
-                            "workflow_run_id": str(workflow_run_id),
-                        },
-                        message_override=body,
-                    )
-            except Exception as notify_err:
-                logger.warning(
-                    f"⚠️ Submit confirmation notification failed (visual workflow still complete): {notify_err}",
-                    exc_info=True,
-                )
+            # No email to submitter on submit: UI already shows success.
 
             # FastAPI will commit at end of request
 
@@ -501,37 +475,7 @@ class WorkflowSubmissionService(BaseService):
                     exc_info=True,
                 )
 
-            # 8. Notify submitter that the proposal entered the approval workflow
-            try:
-                from core_platform.entities.core.notification_types import NotificationType
-                from core_platform.services.notification_dispatcher import send_notification
-
-                submitter_id = proposal.submitted_by or current_user_id
-                if submitter_id:
-                    body = (
-                        f'Your proposal "{proposal.name}" ({proposal.proposal_no}) was submitted successfully '
-                        f"and is now in the approval workflow."
-                    )
-                    await send_notification(
-                        session=self.session,
-                        notification_type=NotificationType.PROPOSAL_SUBMITTED,
-                        recipients=[submitter_id],
-                        context={
-                            "proposal_no": proposal.proposal_no,
-                            "proposal_name": proposal.name,
-                            "proposal_id": str(proposal.id),
-                            "workflow_run_id": str(workflow_run.id),
-                        },
-                        message_override=body,
-                    )
-                    logger.info(
-                        f"✅ PROPOSAL_SUBMITTED notification queued for user {submitter_id}"
-                    )
-            except Exception as notify_err:
-                logger.warning(
-                    f"⚠️ Submit confirmation notification failed (workflow still complete): {notify_err}",
-                    exc_info=True,
-                )
+            # No email to submitter on submit: UI already shows success.
 
             # FastAPI will commit at end of request
 
