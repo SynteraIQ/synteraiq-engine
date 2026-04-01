@@ -178,6 +178,50 @@ async def collect_prior_stakeholder_user_ids(
     return ids
 
 
+async def collect_n1_n2_rejection_recipients(
+    session: AsyncSession,
+    workflow_run_id: UUID,
+    current_step_id: str,
+    *,
+    exclude_user_id: Optional[UUID] = None,
+) -> List[UUID]:
+    """
+    User IDs from the N-1 and N-2 approval chain steps for rejection notifications.
+
+    Reads assigned_to + decided_by from the 2 ApprovalRequest rows with the
+    highest sequence_number below the rejected step — scoped to only the 2
+    immediately preceding steps instead of collecting all prior steps. Returns
+    at most 2 steps worth of approvers, deduped and excluding exclude_user_id.
+    """
+    from core_platform.repositories.workflow import ApprovalRequestRepository
+
+    ar_repo = ApprovalRequestRepository(session)
+    chain = await ar_repo.get_approval_chain(workflow_run_id)
+    current_ar: Optional[ApprovalRequest] = None
+    for ar in chain:
+        if ar.step_id == current_step_id:
+            current_ar = ar
+            break
+    if not current_ar:
+        logger.warning(
+            f"[approval_notify.n1_n2] no_approval_request_for_step "
+            f"workflow_run_id={workflow_run_id} step_id={current_step_id} chain_len={len(chain)}",
+            extra=_nx(workflow_run_id, step_id=current_step_id, phase="n1_n2_skip"),
+        )
+        return []
+
+    prior = sorted(
+        [ar for ar in chain if ar.sequence_number < current_ar.sequence_number],
+        key=lambda ar: ar.sequence_number,
+        reverse=True,
+    )
+    n1_n2_rows = prior[:2]
+    ids = _user_ids_from_prior_approval_rows(n1_n2_rows)
+    if exclude_user_id:
+        ids = [u for u in ids if u != exclude_user_id]
+    return ids
+
+
 def build_stakeholder_decision_subject_and_message(
     decision: str,
     proposal_label: str,
@@ -514,12 +558,20 @@ async def dispatch_approval_decision_submitter_notification(
                 ),
             )
 
-        stakeholder_ids = await collect_prior_stakeholder_user_ids(
-            session,
-            workflow_run_id,
-            step_id,
-            exclude_user_id=recipient_id,
-        )
+        if decision == "rejected":
+            stakeholder_ids = await collect_n1_n2_rejection_recipients(
+                session,
+                workflow_run_id,
+                step_id,
+                exclude_user_id=recipient_id,
+            )
+        else:
+            stakeholder_ids = await collect_prior_stakeholder_user_ids(
+                session,
+                workflow_run_id,
+                step_id,
+                exclude_user_id=recipient_id,
+            )
         stakeholder_result: Optional[Dict[str, Any]] = None
         if stakeholder_ids:
             sh_subject, sh_message = build_stakeholder_decision_subject_and_message(
