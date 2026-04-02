@@ -275,7 +275,7 @@ class AOPUploadService(BaseService):
                             project_data=project_data,
                             user_id=upload_session.user_id,
                             playbook_id=upload_session.playbook_id,
-                            update_strategy=upload_session.update_mode
+                            update_strategy=upload_session.update_mode,
                         )
 
                         # Check if service returned an error

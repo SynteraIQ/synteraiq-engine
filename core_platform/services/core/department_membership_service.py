@@ -278,13 +278,9 @@ class DepartmentMembershipService:
         """
         memberships = await self._dept_membership_repo.list_users(
             department_id=department_id,
-            active_only=active_only
+            active_only=active_only,
+            include_user_details=include_user_details,
         )
-
-        if include_user_details:
-            # TODO: Implement eager loading of user details
-            # This would require enhancing the repository
-            pass
 
         return memberships
 

@@ -307,6 +307,15 @@ class AOPMapper(BaseDisplayMapper):
                 raw_total_likely += year_likely
             raw_total_budget = raw_total_planned  # Total budget = planned
 
+        # Unbudgeted projects: total_available is 0 until the project is approved
+        budget_type = getattr(project, 'budget_type', None) or 'budgeted'
+        project_status = (project.status or 'draft').lower()
+        is_unbudgeted_not_approved = (
+            budget_type == 'unbudgeted' and project_status != 'approved'
+        )
+        if is_unbudgeted_not_approved:
+            raw_total_available = 0.0
+
         # Calculate raw balance
         raw_balance = raw_total_planned - raw_total_actuals
 
@@ -406,6 +415,9 @@ class AOPMapper(BaseDisplayMapper):
                 fy_available = float(year_record.available_amount)  # Property on entity
                 fy_allocated = float(year_record.allocated_amount or 0)
                 fy_reserved = float(year_record.reserved_amount or 0)
+
+                if is_unbudgeted_not_approved:
+                    fy_available = 0.0
 
                 project_dict['fiscal_year_filter'] = fiscal_year_filter
                 project_dict['fiscal_year_planned'] = fy_planned

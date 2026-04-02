@@ -107,7 +107,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         workspace_id: UUID,
         project_data: Dict[str, Any],
         user_id: UUID,
-        playbook_id: Optional[UUID] = None  # NEW: Optional playbook_id (can come from project_data or parameter)
+        playbook_id: Optional[UUID] = None,
     ) -> ServiceResult[AOPProject]:
         """
         Create a new AOP Project.
@@ -288,50 +288,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 }
             )
 
-            # Notify HOD/SPG when unbudgeted project with zero total planned across years is created
-            if total_project_budget == 0:
-                try:
-                    from core_platform.services.notification_dispatcher import send_notification
-                    from core_platform.entities.core.notification_types import NotificationType
-                    from core_platform.repositories.core.business_role import BusinessRoleRepository
-                    from core_platform.repositories.playbook.role_map import RoleMapRepository
-
-                    role_repo = BusinessRoleRepository(self.session)
-                    role_map_repo = RoleMapRepository(self.session)
-                    recipients: List[UUID] = []
-
-                    # HOD for department (if department exists)
-                    if project.department_id:
-                        hod_role = await role_repo.find_by_code(account_id=account_id, code="HOD")
-                        if hod_role:
-                            hod_ids = await role_map_repo.get_users_by_membership_and_role(
-                                business_role_id=hod_role.id,
-                                department_id=project.department_id,
-                                account_id=account_id
-                            )
-                            recipients.extend(hod_ids)
-
-                    # SPG (account scope)
-                    spg_ids = await role_map_repo.get_user_ids_by_business_role_code("SPG", account_id)
-                    recipients.extend(spg_ids)
-
-                    recipients = list(dict.fromkeys(recipients))  # Dedupe
-                    if recipients:
-                        await send_notification(
-                            session=self.session,
-                            notification_type=NotificationType.UNBUDGETED_PROJECT_CREATED,
-                            recipients=recipients,
-                            context={
-                                "project_name": project.name,
-                                "project_no": project.project_no,
-                                "project_id": str(project.id),
-                                "department": str(project.department_id) if project.department_id else "",
-                            },
-                        )
-                        logger.info(f"Unbudgeted project notification sent to {len(recipients)} HOD/SPG recipients")
-                except Exception as e:
-                    logger.warning(f"Failed to send unbudgeted project notification: {e}")
-
             # Write to entity audit table (aop_project_audit_logs) for Version History
             try:
                 await self._write_aop_project_entity_audit(
@@ -400,7 +356,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         project_data: Dict[str, Any],
         user_id: UUID,
         playbook_id: Optional[UUID] = None,
-        update_strategy: str = 'incremental'
+        update_strategy: str = 'incremental',
     ) -> ServiceResult[AOPProject]:
         """
         Create or update an AOP project based on name + department.
@@ -506,7 +462,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     workspace_id=workspace_id,
                     project_data=project_data,
                     user_id=user_id,
-                    playbook_id=playbook_id
+                    playbook_id=playbook_id,
                 )
 
                 if create_result.success:
@@ -937,7 +893,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                         'allocated': 0.0,
                         'reserved': 0.0,
                         'available': 0.0,
-                        'count': 0
+                        'count': 0,
+                        '_unbudgeted_unapproved_available': 0.0,
                     }
                 department_budgets[dept]['budget'] += budget_f
                 department_budgets[dept]['actuals'] += actuals_f
@@ -946,11 +903,20 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 department_budgets[dept]['reserved'] += res_f
                 department_budgets[dept]['count'] += 1
 
+                is_unbudgeted_not_approved = (
+                    getattr(project, 'budget_type', 'budgeted') == 'unbudgeted'
+                    and (project.status or 'draft').lower() != 'approved'
+                )
+                if is_unbudgeted_not_approved:
+                    department_budgets[dept]['_unbudgeted_unapproved_available'] += (
+                        budget_f - alloc_f - res_f
+                    )
+
             total_available = total_budget - total_allocated - total_reserved
             for dept_info in department_budgets.values():
-                dept_info['available'] = (
-                    dept_info['budget'] - dept_info['allocated'] - dept_info['reserved']
-                )
+                raw_available = dept_info['budget'] - dept_info['allocated'] - dept_info['reserved']
+                dept_info['available'] = raw_available - dept_info.pop('_unbudgeted_unapproved_available')
+                total_available -= (raw_available - dept_info['available'])
 
             currency = projects[0].currency if hasattr(projects[0], 'currency') and projects[0].currency else 'INR'
 

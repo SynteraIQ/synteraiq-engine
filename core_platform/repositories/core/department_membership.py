@@ -40,12 +40,22 @@ class DepartmentMembershipRepository:
 
     # ---------- Lists / Counts ----------
 
-    async def list_users(self, department_id: UUID, active_only: bool = False) -> List[DepartmentMembership]:
+    async def list_users(
+        self,
+        department_id: UUID,
+        active_only: bool = False,
+        include_user_details: bool = False,
+    ) -> List[DepartmentMembership]:
         """List all users in a department."""
+        from sqlalchemy.orm import selectinload
+
         stmt = select(DepartmentMembership).where(DepartmentMembership.department_id == department_id)
 
         if active_only:
             stmt = stmt.where(DepartmentMembership.status == 'active')
+
+        if include_user_details:
+            stmt = stmt.options(selectinload(DepartmentMembership.user))
 
         stmt = stmt.order_by(DepartmentMembership.created_at.desc())
         res = await self.session.execute(stmt)

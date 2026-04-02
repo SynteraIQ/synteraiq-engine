@@ -40,6 +40,13 @@ class DepartmentMembershipUpdateRequest(BaseModel):
     attributes: Optional[Dict[str, Any]] = Field(None, description="Additional attributes")
 
 
+class MemberUserResponse(BaseModel):
+    """Embedded user details for membership responses"""
+    id: UUID
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+
+
 class DepartmentMembershipResponse(BaseModel):
     """Response model for department memberships"""
     department_id: UUID
@@ -52,6 +59,7 @@ class DepartmentMembershipResponse(BaseModel):
     created_by: Optional[UUID] = None
     updated_by: Optional[UUID] = None
     attributes: Dict[str, Any] = Field(default_factory=dict)
+    user: Optional[MemberUserResponse] = None
 
 
 class DepartmentMembershipListResponse(BaseModel):
@@ -132,7 +140,7 @@ async def assign_user_to_department(
 async def get_department_members(
     department_id: UUID,
     active_only: bool = Query(default=True, description="Only return active memberships"),
-    include_user_details: bool = Query(default=False, description="Include user details"),
+    include_user_details: bool = Query(default=True, description="Include user details"),
     session: AsyncSession = Depends(get_async_session),
     current_user: CurrentUser = Depends(get_current_user),
 ) -> DepartmentMembershipListResponse:
@@ -146,21 +154,36 @@ async def get_department_members(
             include_user_details=include_user_details
         )
 
-        items = [
-            DepartmentMembershipResponse(
-                department_id=membership.department_id,
-                user_id=membership.user_id,
-                role=membership.role,
-                status=membership.status,
-                joined_at=membership.joined_at.isoformat(),
-                created_at=membership.created_at.isoformat(),
-                updated_at=membership.updated_at.isoformat(),
-                created_by=membership.created_by,
-                updated_by=membership.updated_by,
-                attributes=membership.attributes or {}
+        items = []
+        for membership in memberships:
+            user_info = None
+            if include_user_details and membership.user:
+                u = membership.user
+                full_name = (
+                    f"{u.first_name} {u.last_name}".strip()
+                    if u.first_name or u.last_name
+                    else u.email
+                )
+                user_info = MemberUserResponse(
+                    id=u.id,
+                    email=u.email,
+                    full_name=full_name or None,
+                )
+            items.append(
+                DepartmentMembershipResponse(
+                    department_id=membership.department_id,
+                    user_id=membership.user_id,
+                    role=membership.role,
+                    status=membership.status,
+                    joined_at=membership.joined_at.isoformat(),
+                    created_at=membership.created_at.isoformat(),
+                    updated_at=membership.updated_at.isoformat(),
+                    created_by=membership.created_by,
+                    updated_by=membership.updated_by,
+                    attributes=membership.attributes or {},
+                    user=user_info,
+                )
             )
-            for membership in memberships
-        ]
 
         return DepartmentMembershipListResponse(
             items=items,
