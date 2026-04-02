@@ -652,13 +652,14 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             existing_project_nos = [row[0] for row in result.fetchall()]
 
             # Extract sequence numbers and find max
+            # Use prefix matching instead of split('-') to handle dept codes
+            # containing hyphens (e.g. NON-AERO-2026-001)
             max_sequence = 0
+            prefix = f"{dept_code}-{year}-"
             for proj_no in existing_project_nos:
                 try:
-                    # Extract sequence from format {DEPT_CODE}-{YEAR}-{SEQ}
-                    parts = proj_no.split('-')
-                    if len(parts) == 3 and parts[0] == dept_code and parts[1] == str(year):
-                        seq = int(parts[2])
+                    if proj_no.upper().startswith(prefix):
+                        seq = int(proj_no[len(prefix):])
                         max_sequence = max(max_sequence, seq)
                 except (ValueError, IndexError):
                     continue
