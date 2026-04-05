@@ -327,7 +327,9 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         self,
         account_id: UUID,
         status: Optional[str] = None,
-        category: Optional[str] = None
+        category: Optional[str] = None,
+        department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None
     ) -> int:
         """
         Count proposals for an account with optional filters.
@@ -336,6 +338,8 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
             account_id: Account UUID
             status: Optional status filter
             category: Optional category filter
+            department_id: Optional single department UUID filter
+            department_ids: Optional list of department UUIDs (OR filter)
 
         Returns:
             Count of proposals
@@ -351,6 +355,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
 
         if category:
             stmt = stmt.where(CapExProposal.category == category)
+
+        if department_id:
+            stmt = stmt.where(CapExProposal.department_id == department_id)
+        elif department_ids is not None:
+            stmt = stmt.where(CapExProposal.department_id.in_(department_ids))
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0

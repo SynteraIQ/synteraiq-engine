@@ -2191,7 +2191,9 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             total_count = await self._proposal_repo.count_by_account(
                 account_id=account_id,
                 status=status,
-                category=category
+                category=category,
+                department_id=department_id,
+                department_ids=department_ids
             )
 
             # Early return if no proposals

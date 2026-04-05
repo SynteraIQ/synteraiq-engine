@@ -258,7 +258,20 @@ async def get_project_insights(
     handler = ServiceHandler(session, current_user)
 
     try:
-        logger.info(f"Getting project insights for playbook: {playbook_slug}")
+        # Enforce department access: admin sees all; non-admin restricted to their memberships.
+        # If the frontend also passes department_ids, intersect with membership-scoped ids.
+        effective_dept_id, effective_dept_ids = await resolve_department_access(
+            session, current_user.id, department_id
+        )
+        # Merge frontend-supplied department_ids with access-scoped ids
+        if department_ids and effective_dept_ids is not None:
+            allowed = set(effective_dept_ids)
+            effective_dept_ids = [d for d in department_ids if d in allowed]
+        elif department_ids and effective_dept_ids is None:
+            # Admin: honour the explicit frontend filter as-is
+            effective_dept_ids = list(department_ids)
+
+        logger.info(f"Getting project insights for playbook: {playbook_slug}, dept={effective_dept_id or effective_dept_ids}")
 
         # Service calculates aggregates (business logic)
         result = await handler.execute_service(
@@ -268,8 +281,8 @@ async def get_project_insights(
             workspace_id=ctx.workspace_id,
             playbook_id=ctx.playbook_id,
             department_filter=department,
-            department_id=department_id,
-            department_ids=department_ids if department_ids else None,
+            department_id=effective_dept_id,
+            department_ids=effective_dept_ids,
             status_filter=status,
             fiscal_year_filter=fiscal_year
         )
