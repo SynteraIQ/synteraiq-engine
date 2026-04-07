@@ -269,8 +269,6 @@ Proposal: {proposal_label}
 Step: {step_id}
 
 {custom if custom else "Please review and approve or reject in CapEx."}
-
-Workflow run: {workflow_run_id}
 """
 
         extra_ctx = {

@@ -479,7 +479,7 @@ class CapExProposalWorkflowLifecycleHandler:
             f"step_id={step_id}"
         )
 
-        # Notify initiator (submitter or creator), then prior-step stakeholders (FYI copy)
+        # Notify initiator (submitter or creator) only
         recipient_id = proposal.submitted_by or proposal.created_by
         proposal_title = proposal.name or proposal.proposal_no or "Proposal"
         amount_display = (
@@ -522,49 +522,6 @@ class CapExProposalWorkflowLifecycleHandler:
             logger.warning(
                 f"⚠️ [ON_WORKFLOW_RELEASED] No submitted_by/created_by; skip initiator notification | "
                 f"proposal_id={proposal_id}"
-            )
-
-        try:
-            from core_platform.entities.core.notification_types import NotificationType
-            from core_platform.services.notification_dispatcher import send_notification
-            from core_platform.services.workflow.approval_outcome_notification import (
-                build_stakeholder_release_subject_and_message,
-                collect_prior_stakeholder_user_ids,
-            )
-
-            stakeholder_ids = await collect_prior_stakeholder_user_ids(
-                self.session,
-                workflow_run_id,
-                step_id,
-                exclude_user_id=recipient_id,
-            )
-            if stakeholder_ids:
-                sh_subject, sh_message = build_stakeholder_release_subject_and_message(
-                    proposal_title
-                )
-                sh_ctx = {**base_ctx, "step_id": step_id, "audience": "prior_stakeholder"}
-                await send_notification(
-                    session=self.session,
-                    notification_type=NotificationType.PROPOSAL_RELEASED,
-                    recipients=stakeholder_ids,
-                    context=sh_ctx,
-                    subject_override=sh_subject,
-                    message_override=sh_message,
-                )
-                logger.info(
-                    f"📬 [ON_WORKFLOW_RELEASED] PROPOSAL_RELEASED stakeholder batch | "
-                    f"proposal_id={proposal_id} | recipient_count={len(stakeholder_ids)}"
-                )
-            else:
-                logger.info(
-                    f"📬 [ON_WORKFLOW_RELEASED] skip stakeholder batch (no prior stakeholders) | "
-                    f"proposal_id={proposal_id}"
-                )
-        except Exception as e:
-            logger.warning(
-                f"⚠️ [ON_WORKFLOW_RELEASED] Failed to send release notification (stakeholders) | "
-                f"proposal_id={proposal_id} | error={e}",
-                exc_info=True,
             )
 
         # Note: Commit is handled by calling activity

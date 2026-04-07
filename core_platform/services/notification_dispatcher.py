@@ -10,6 +10,7 @@ Respects user preferences and provides unified notification API.
 """
 
 from __future__ import annotations
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List, Tuple
 from uuid import UUID
 import logging
@@ -301,7 +302,6 @@ class NotificationDispatcher(BaseService):
             }
 
         batch_pairs: List[Tuple[UUID, str]] = []
-        first_approver_display: Optional[str] = None
 
         for uid in ordered:
             entry = uid_to_entry[uid]
@@ -369,12 +369,6 @@ class NotificationDispatcher(BaseService):
                             )
                             continue
                         batch_pairs.append((uid, to_addr))
-                        if first_approver_display is None:
-                            first_approver_display = (
-                                getattr(user, "display_name", None)
-                                or getattr(user, "full_name", None)
-                                or to_addr
-                            )
                     elif channel == NotificationChannel.IN_APP:
                         result = await self._send_in_app(
                             user_id=uid,
@@ -449,11 +443,6 @@ class NotificationDispatcher(BaseService):
                 to_list.append(em)
 
             unique_to_count = len(to_list)
-            greeting = (
-                (first_approver_display or "there")
-                if unique_to_count == 1
-                else "Team"
-            )
 
             cc_list: List[str] = []
             cc_skip_reason: Optional[str] = None
@@ -490,10 +479,9 @@ class NotificationDispatcher(BaseService):
                 notification_type=notification_type,
                 title=subject,
                 message=message,
-                user_name=greeting,
                 context=context,
             )
-            prefixed_subject = f"[SynteraIQ CapEx] {subject}"
+            prefixed_subject = f"[CapEx] {subject}"
             batch_result = await self.email_service.send_email_batch(
                 to_emails=to_list,
                 subject=prefixed_subject,
@@ -659,11 +647,6 @@ class NotificationDispatcher(BaseService):
 
             try:
                 if channel == NotificationChannel.EMAIL:
-                    display = (
-                        getattr(user, "display_name", None)
-                        or getattr(user, "full_name", None)
-                        or user.email
-                    )
                     to_addr = user.email or ""
                     domain = to_addr.split("@")[-1] if "@" in to_addr else "unknown"
                     logger.info(
@@ -672,7 +655,6 @@ class NotificationDispatcher(BaseService):
                     )
                     result = await self._send_email(
                         to_email=user.email,
-                        user_name=display or user.email,
                         subject=subject,
                         message=message,
                         notification_type=notification_type,
@@ -782,7 +764,6 @@ class NotificationDispatcher(BaseService):
     async def _send_email(
         self,
         to_email: str,
-        user_name: str,
         subject: str,
         message: str,
         notification_type: NotificationType,
@@ -794,13 +775,12 @@ class NotificationDispatcher(BaseService):
             notification_type=notification_type,
             title=subject,
             message=message,
-            user_name=user_name,
             context=context
         )
 
         result = await self.email_service.send_email(
             to_email=to_email,
-            subject=f"[SynteraIQ CapEx] {subject}",
+            subject=f"[CapEx] {subject}",
             html_content=html_content,
             text_content=message,
             template_type=notification_type.value
@@ -921,10 +901,10 @@ class NotificationDispatcher(BaseService):
         notification_type: NotificationType,
         title: str,
         message: str,
-        user_name: str,
         context: Dict[str, Any]
     ) -> str:
         """Build HTML email content."""
+        footer_year = datetime.now(timezone.utc).year
         # Determine color scheme based on notification type
         if notification_type in {NotificationType.PROPOSAL_APPROVED, NotificationType.AOP_UPLOAD_SUCCESS}:
             header_color = "#10B981"  # Green
@@ -988,8 +968,7 @@ class NotificationDispatcher(BaseService):
 
                 <!-- Content -->
                 <div style="padding: 30px;">
-                    <p style="font-size: 16px;">Hello {user_name},</p>
-                    <p style="font-size: 16px; color: #374151;">{message}</p>
+                    <p style="font-size: 16px; color: #374151; white-space: pre-wrap;">{message}</p>
 
                     <!-- Context Details -->
                     <div style="background-color: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;">
@@ -1000,15 +979,15 @@ class NotificationDispatcher(BaseService):
 
                     <p style="color: #6B7280; font-size: 14px; margin-top: 30px;">
                         Best regards,<br>
-                        The SynteraIQ CapEx Team
+                        The CapEx team
                     </p>
                 </div>
 
                 <!-- Footer -->
                 <div style="background-color: #f8fafc; padding: 20px; text-align: center;
                             color: #6B7280; font-size: 12px;">
-                    <p>© 2024 SynteraIQ. All rights reserved.</p>
-                    <p>This is an automated notification from SynteraIQ CapEx.</p>
+                    <p>© {footer_year} CapEx. All rights reserved.</p>
+                    <p>This is an automated notification from the CapEx team.</p>
                 </div>
             </div>
         </body>
