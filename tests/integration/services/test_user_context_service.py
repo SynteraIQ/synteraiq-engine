@@ -75,6 +75,59 @@ async def admin_user(async_session: AsyncSession, test_account):
 
 
 @pytest.fixture
+async def account_admin_user(async_session: AsyncSession, test_account):
+    """Create a user with account.admin (unrestricted departments, same as system admin for context service)."""
+    account_admin_perm = Permission(
+        id=uuid4(),
+        account_id=test_account.id,
+        key="account.admin",
+        description="Account Admin",
+    )
+    async_session.add(account_admin_perm)
+
+    account_admin_role = Role(
+        id=uuid4(),
+        account_id=test_account.id,
+        name="Account Administrator",
+        key="account.admin",
+        description="Account administrator role",
+    )
+    async_session.add(account_admin_role)
+
+    role_permission = RolePermission(
+        id=uuid4(),
+        account_id=test_account.id,
+        role_id=account_admin_role.id,
+        permission_id=account_admin_perm.id,
+    )
+    async_session.add(role_permission)
+
+    user = User(
+        id=uuid4(),
+        account_id=test_account.id,
+        email="accountadmin@test.com",
+        username="account_admin",
+        first_name="Account",
+        last_name="Admin",
+        is_active=True,
+    )
+    async_session.add(user)
+
+    user_role = UserRole(
+        id=uuid4(),
+        account_id=test_account.id,
+        user_id=user.id,
+        role_id=account_admin_role.id,
+    )
+    async_session.add(user_role)
+
+    await async_session.commit()
+    await async_session.refresh(user)
+
+    return user
+
+
+@pytest.fixture
 async def regular_user(async_session: AsyncSession, test_account):
     """Create a regular user for testing"""
     # Create regular permission
@@ -200,6 +253,21 @@ class TestUserContextService:
         accessible_workspaces = await service.get_user_accessible_workspaces(admin_user.id)
 
         assert accessible_workspaces == [], "Admin should have empty accessible_workspaces (meaning all)"
+
+    @pytest.mark.asyncio
+    async def test_account_admin_user_unrestricted_departments(
+        self,
+        async_session: AsyncSession,
+        account_admin_user: User,
+    ):
+        """account.admin should resolve to unrestricted department access (None), like system.admin."""
+        service = UserContextService(async_session, account_admin_user.id)
+        accessible_departments = await service.get_user_accessible_departments(
+            account_admin_user.id
+        )
+        assert accessible_departments is None, (
+            "Account admin should have None (all departments), not an empty list"
+        )
 
     @pytest.mark.asyncio
     async def test_regular_user_no_workspaces(

@@ -259,13 +259,16 @@ class BudgetAnalyticsService(BaseService):
                 fiscal_year=fiscal_year,
             )
 
-            # Restrict to accessible departments for non-admin users
-            if department_ids:
-                dept_id_strings = {str(d) for d in department_ids}
-                department_allocations = [
-                    a for a in department_allocations
-                    if str(a.get("department_id") or a.get("id", "")) in dept_id_strings
-                ]
+            # Restrict to accessible departments for non-admin users ([] => none)
+            if department_ids is not None:
+                if len(department_ids) == 0:
+                    department_allocations = []
+                else:
+                    dept_id_strings = {str(d) for d in department_ids}
+                    department_allocations = [
+                        a for a in department_allocations
+                        if str(a.get("department_id") or a.get("id", "")) in dept_id_strings
+                    ]
 
             # Filter by amount if specified
             if min_budget is not None or max_budget is not None:

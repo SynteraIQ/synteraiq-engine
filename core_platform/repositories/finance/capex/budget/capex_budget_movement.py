@@ -14,6 +14,7 @@ from sqlalchemy.orm import joinedload
 
 from core_platform.entities.finance.capex.budget_movement import CapExBudgetMovement
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.department_query import department_scope_clause
 
 
 class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
@@ -97,10 +98,11 @@ class CapExBudgetMovementRepository(BaseRepository[CapExBudgetMovement]):
             filters.append(CapExProposal.playbook_id == playbook_id)
         if proposal_id:
             filters.append(CapExBudgetMovement.proposal_id == proposal_id)
-        if department_id:
-            filters.append(CapExProposal.department_id == department_id)
-        elif department_ids:
-            filters.append(CapExProposal.department_id.in_(department_ids))
+        dept_clause = department_scope_clause(
+            CapExProposal.department_id, department_id, department_ids
+        )
+        if dept_clause is not None:
+            filters.append(dept_clause)
         if movement_type:
             filters.append(CapExBudgetMovement.movement_type == movement_type)
         if from_entity_type:

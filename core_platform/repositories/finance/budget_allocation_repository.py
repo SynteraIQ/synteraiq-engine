@@ -18,6 +18,7 @@ from core_platform.repositories.base_repository import BaseRepository
 from core_platform.entities.finance.budget_allocation import BudgetAllocation
 from core_platform.entities.core.department import Department
 from core_platform.utils.search import build_tokenized_search
+from core_platform.utils.department_query import department_scope_clause
 
 logger = logging.getLogger(__name__)
 
@@ -907,10 +908,11 @@ class BudgetAllocationRepository(BaseRepository[BudgetAllocation]):
             filters.append(BudgetAllocation.is_active == is_active)
         if aop_project_id:
             filters.append(BudgetAllocation.aop_project_id == aop_project_id)
-        if department_ids:
-            filters.append(BudgetAllocation.department_id.in_(department_ids))
-        elif department_id:
-            filters.append(BudgetAllocation.department_id == department_id)
+        dept_clause = department_scope_clause(
+            BudgetAllocation.department_id, department_id, department_ids
+        )
+        if dept_clause is not None:
+            filters.append(dept_clause)
 
         # Build base query with outer joins for search
         stmt = select(BudgetAllocation).outerjoin(

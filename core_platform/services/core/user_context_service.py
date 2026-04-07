@@ -124,13 +124,13 @@ class UserContextService(BaseService):
 
     async def _user_has_admin_permission(self, user_id: UUID) -> bool:
         """
-        Check if user has system admin permission.
+        Check if user has unrestricted account access (system or account admin).
 
         Args:
             user_id: User ID to check
 
         Returns:
-            bool: True if user has system.admin permission
+            bool: True if user has system.admin or account.admin permission
         """
         # Get user with roles via repository
         user = await self._user_repo.get_by_id(user_id)
@@ -144,7 +144,7 @@ class UserContextService(BaseService):
                 if role_permission.permission:
                     user_permissions.add(role_permission.permission.key)
 
-        return 'system.admin' in user_permissions
+        return 'system.admin' in user_permissions or 'account.admin' in user_permissions
 
     async def get_user_with_permissions(self, user_id: UUID) -> Optional[User]:
         """

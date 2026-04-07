@@ -688,7 +688,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             if department_id:
                 filters["department_id"] = department_id
-            elif department_ids:
+            elif department_ids is not None:
                 filters["department_ids"] = department_ids
             if status:
                 filters["status"] = status
@@ -825,7 +825,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 limit=10000,
                 offset=0,
             )
-            if department_ids:
+            if department_ids is not None:
                 list_kw["dept_ids"] = department_ids
             elif department_id is not None:
                 list_kw["dept_id"] = department_id

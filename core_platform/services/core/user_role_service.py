@@ -98,36 +98,18 @@ class UserRoleService(BaseService):
             if not role:
                 raise ResourceNotFoundException(f"Role {role_id} not found")
 
-            # Check for existing assignment (account-level only)
-            user_role_repo = UserRoleRepository(self.session)
-            existing = await user_role_repo.find_one(
-                user_id=user_id,
-                role_id=role_id,
-                account_id=account_id
-            )
-
-            if existing:
-                logger.info(f"User already has role {role.name} - skipping duplicate assignment")
-                return ServiceResult.success_result(
-                    message=f"User already has role {role.name}",
-                    data=existing
-                )
-
-            # Create assignment with account scope only
-            user_role = UserRole(
+            # Delegate to repository (handles soft-deleted rows: restore vs new insert)
+            user_role_repo = UserRoleRepository(self.session, current_user_id=assigned_by)
+            user_role = await user_role_repo.assign_role(
                 user_id=user_id,
                 role_id=role_id,
                 account_id=account_id,
-                assigned_by=assigned_by,
-                assigned_at=datetime.utcnow(),
-                expires_at=expires_at,
-                created_by=assigned_by,  # Also set created_by for audit trail
-                updated_by=assigned_by  # Set updated_by for audit trail
             )
-
-            self.session.add(user_role)
-            await self.session.flush()
-            await self.session.refresh(user_role)
+            if expires_at is not None:
+                user_role.expires_at = expires_at
+                user_role.updated_by = assigned_by
+                await self.session.flush()
+                await self.session.refresh(user_role)
 
             logger.info(
                 f"Assigned role {role.name} to user {user.email}",
@@ -149,6 +131,12 @@ class UserRoleService(BaseService):
             )
 
         except (ResourceNotFoundException, ValidationException, DuplicateResourceException) as e:
+            return ServiceResult.error_result(
+                message=str(e),
+                errors=["ASSIGNMENT_ERROR"],
+                metadata={"user_id": str(user_id), "role_id": str(role_id)}
+            )
+        except ValueError as e:
             return ServiceResult.error_result(
                 message=str(e),
                 errors=["ASSIGNMENT_ERROR"],
@@ -484,10 +472,8 @@ class UserRoleService(BaseService):
                 result = await self.assign_role(
                     user_id=user_id,
                     role_id=role_id,
-                    scope=scope,
                     account_id=account_id,
-                    workspace_id=workspace_id,
-                    assigned_by=assigned_by
+                    assigned_by=assigned_by,
                 )
 
                 if result.success:

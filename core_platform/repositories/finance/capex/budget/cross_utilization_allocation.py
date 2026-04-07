@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.finance import CrossUtilizationAllocation
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.department_query import department_scope_clause
 
 
 class CrossUtilizationAllocationRepository(BaseRepository[CrossUtilizationAllocation]):
@@ -134,10 +135,13 @@ class CrossUtilizationAllocationRepository(BaseRepository[CrossUtilizationAlloca
 
         if request_id:
             conditions.append(CrossUtilizationAllocation.request_id == request_id)
-        if department_id:
-            conditions.append(CrossUtilizationAllocation.donor_department_id == department_id)
-        elif department_ids:
-            conditions.append(CrossUtilizationAllocation.donor_department_id.in_(department_ids))
+        dept_clause = department_scope_clause(
+            CrossUtilizationAllocation.donor_department_id,
+            department_id,
+            department_ids,
+        )
+        if dept_clause is not None:
+            conditions.append(dept_clause)
 
         stmt = select(CrossUtilizationAllocation).where(and_(*conditions))
         stmt = self._apply_soft_delete_filter(stmt)

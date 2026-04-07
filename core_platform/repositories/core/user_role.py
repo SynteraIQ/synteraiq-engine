@@ -76,20 +76,27 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         if account_id and workspace_id:
             raise ValueError("Cannot assign role with both account and workspace scope")
 
-        # Check if assignment already exists
+        # Include soft-deleted rows so we can restore instead of violating uq_user_roles_assignment
         existing = await self.get_user_role(
             user_id=user_id,
             role_id=role_id,
             account_id=account_id,
-            workspace_id=workspace_id
+            workspace_id=workspace_id,
+            include_deleted=True,
         )
 
         if existing:
             if existing.deleted_at:
-                # Restore soft-deleted assignment
-                return await self.restore(existing.id, reason or "Role reassigned")
-            else:
-                raise ValueError("Role assignment already exists")
+                restored = await self.restore(existing.id)
+                if not restored:
+                    raise ValueError("Failed to restore soft-deleted role assignment")
+                if self.current_user_id is not None:
+                    restored.assigned_by = self.current_user_id
+                    restored.updated_by = self.current_user_id
+                restored.assigned_at = datetime.now(timezone.utc)
+                await self.flush()
+                return restored
+            return existing
 
         # Derive scope fields
         if account_id and not workspace_id:

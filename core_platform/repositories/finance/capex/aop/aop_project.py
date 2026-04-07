@@ -16,6 +16,7 @@ from core_platform.entities.finance.capex import AOPProject, AOPProjectYear
 from core_platform.utils.search import build_tokenized_search
 from core_platform.entities.core.department import Department
 from core_platform.repositories.base_repository import BaseRepository
+from core_platform.utils.department_query import department_scope_clause
 
 class AOPProjectRepository(BaseRepository[AOPProject]):
     """Repository for AOP Project data operations"""
@@ -167,11 +168,10 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         if playbook_id:
             stmt = stmt.where(AOPProject.playbook_id == playbook_id)
 
-        # Department filtering by UUID
-        if dept_id:
-            stmt = stmt.where(AOPProject.department_id == dept_id)
-        elif dept_ids:
-            stmt = stmt.where(AOPProject.department_id.in_(dept_ids))
+        # Department filtering by UUID ([] = no accessible departments → zero rows)
+        dept_clause = department_scope_clause(AOPProject.department_id, dept_id, dept_ids)
+        if dept_clause is not None:
+            stmt = stmt.where(dept_clause)
 
         if status:
             stmt = stmt.where(AOPProject.status == status)
@@ -590,10 +590,9 @@ class AOPProjectRepository(BaseRepository[AOPProject]):
         if workspace_id:
             stmt = stmt.where(AOPProject.workspace_id == workspace_id)
 
-        if dept_id:
-            stmt = stmt.where(AOPProject.department_id == dept_id)
-        elif dept_ids:
-            stmt = stmt.where(AOPProject.department_id.in_(dept_ids))
+        dept_clause = department_scope_clause(AOPProject.department_id, dept_id, dept_ids)
+        if dept_clause is not None:
+            stmt = stmt.where(dept_clause)
 
         if status:
             stmt = stmt.where(AOPProject.status == status)

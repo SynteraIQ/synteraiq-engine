@@ -18,6 +18,7 @@ from core_platform.entities.core.department import Department
 from core_platform.constants import PROPOSAL_STATUS_PENDING_APPROVAL
 from core_platform.repositories.base_repository import BaseRepository
 from core_platform.utils.search import build_tokenized_search
+from core_platform.utils.department_query import department_scope_clause
 
 class CapExProposalRepository(BaseRepository[CapExProposal]):
     """
@@ -274,10 +275,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         if created_by:
             stmt = stmt.where(CapExProposal.created_by == created_by)
 
-        if department_id:
-            stmt = stmt.where(CapExProposal.department_id == department_id)
-        elif department_ids:
-            stmt = stmt.where(CapExProposal.department_id.in_(department_ids))
+        dept_clause = department_scope_clause(
+            CapExProposal.department_id, department_id, department_ids
+        )
+        if dept_clause is not None:
+            stmt = stmt.where(dept_clause)
 
         if aop_project_id:
             stmt = stmt.where(CapExProposal.aop_project_id == aop_project_id)
@@ -356,10 +358,11 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         if category:
             stmt = stmt.where(CapExProposal.category == category)
 
-        if department_id:
-            stmt = stmt.where(CapExProposal.department_id == department_id)
-        elif department_ids is not None:
-            stmt = stmt.where(CapExProposal.department_id.in_(department_ids))
+        dept_clause = department_scope_clause(
+            CapExProposal.department_id, department_id, department_ids
+        )
+        if dept_clause is not None:
+            stmt = stmt.where(dept_clause)
 
         result = await self.session.execute(stmt)
         return result.scalar() or 0
