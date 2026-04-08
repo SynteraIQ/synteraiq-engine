@@ -990,6 +990,8 @@ class BudgetQueryService(BaseService):
         fiscal_year: Optional[int] = None,
         project_id: Optional[UUID] = None,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
+        restrict_to_department_ids: Optional[List[UUID]] = None,
         category: Optional[str] = None,
     ) -> ServiceResult:
         """
@@ -1007,7 +1009,9 @@ class BudgetQueryService(BaseService):
             workspace_id: Optional workspace UUID
             fiscal_year: Fiscal year (defaults to current fiscal year)
             project_id: Single project ID (for single project query)
-            department_id: Department ID (for filtering multiple projects)
+            department_id: Department ID (for filtering multiple projects; wins over department_ids)
+            department_ids: Scope to these departments when department_id is None (empty list = no rows)
+            restrict_to_department_ids: When set (non-admin), single-project path requires project.department_id in this list
             category: Category filter (for filtering multiple projects)
 
         Returns:
@@ -1034,6 +1038,16 @@ class BudgetQueryService(BaseService):
                         errors=["PROJECT_NOT_FOUND"]
                     )
 
+                if restrict_to_department_ids is not None:
+                    if (
+                        project.department_id is None
+                        or project.department_id not in restrict_to_department_ids
+                    ):
+                        return ServiceResult.error_result(
+                            message=f"Project {project_id} not found",
+                            errors=["PROJECT_NOT_FOUND"]
+                        )
+
                 # Check workspace filter if provided
                 if workspace_id and project.workspace_id != workspace_id:
                     return ServiceResult.error_result(
@@ -1052,11 +1066,13 @@ class BudgetQueryService(BaseService):
                 )
 
             else:
-                # Multiple projects query - use repository list method
+                # Multiple projects query - use repository list method (same dept precedence as list_projects)
+                dept_ids_arg = department_ids if department_id is None else None
                 projects = await self._aop_project_repo.list_by_account(
                     account_id=account_id,
                     workspace_id=workspace_id,
                     dept_id=department_id,
+                    dept_ids=dept_ids_arg,
                     project_type=category,  # category maps to project_type
                     limit=1000,  # Large limit for now
                     offset=0

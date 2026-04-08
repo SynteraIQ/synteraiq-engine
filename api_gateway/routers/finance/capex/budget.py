@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, Query, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.auth import get_current_user, CurrentUser
+from api_gateway.dependencies.department_access import resolve_department_access
 from api_gateway.middleware.authorization import PermissionChecker
 from core_platform.db.async_session import get_async_session
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -366,18 +367,9 @@ async def get_projects_with_available_budget(
     Returns projects that have budget available to allocate with display fields.
     Non-admin users are restricted to their accessible departments.
     """
-    user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    effective_department_id = department_id
-    if accessible_dept_ids is not None:
-        if department_id is not None:
-            if department_id not in accessible_dept_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You do not have access to this department"
-                )
-        else:
-            effective_department_id = None  # Will filter results to accessible depts below
+    effective_department_id, effective_department_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
     handler = ServiceHandler(session, current_user)
 
     logger.info(
@@ -398,6 +390,7 @@ async def get_projects_with_available_budget(
         workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
         department_id=effective_department_id,
+        department_ids=effective_department_ids,
         min_available=min_available
     )
 
@@ -410,9 +403,6 @@ async def get_projects_with_available_budget(
     # Mapper adds display fields (presentation logic)
     # Service returns projects list directly in result.data
     projects = result.data if isinstance(result.data, list) else []
-    if accessible_dept_ids is not None and effective_department_id is None:
-        accessible_set = {str(d) for d in accessible_dept_ids}
-        projects = [p for p in projects if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     currency = 'INR'  # TODO: Get currency from workspace settings
     formatted_projects = AOPMapper.to_projects_with_budget_response(projects, currency)
 
@@ -441,18 +431,9 @@ async def get_projects_with_available_budget_grouped(
     Automatically excludes projects with zero available budget.
     Non-admin users are restricted to their accessible departments.
     """
-    user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    effective_department_id = department_id
-    if accessible_dept_ids is not None:
-        if department_id is not None:
-            if department_id not in accessible_dept_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You do not have access to this department"
-                )
-        else:
-            effective_department_id = None
+    effective_department_id, effective_department_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
     handler = ServiceHandler(session, current_user)
 
     logger.info(
@@ -472,6 +453,7 @@ async def get_projects_with_available_budget_grouped(
         workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
         department_id=effective_department_id,
+        department_ids=effective_department_ids,
         min_available=min_available
     )
 
@@ -483,9 +465,6 @@ async def get_projects_with_available_budget_grouped(
 
     # Group projects by department
     projects_list = result.data if isinstance(result.data, list) else []
-    if accessible_dept_ids is not None and effective_department_id is None:
-        accessible_set = {str(d) for d in accessible_dept_ids}
-        projects_list = [p for p in projects_list if p.get('department_id') and str(p.get('department_id')) in accessible_set]
     dept_groups = defaultdict(list)
 
     for project in projects_list:
@@ -555,13 +534,11 @@ async def get_project_budget(
     if fiscal_year is None:
         fiscal_year = get_current_fiscal_year()
 
+    effective_dept_id, effective_dept_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
     user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids is not None and department_id is not None and department_id not in accessible_dept_ids:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this department"
-        )
+    restrict_to_department_ids = await user_ctx.get_user_accessible_departments(current_user.id)
 
     handler = ServiceHandler(session, current_user)
 
@@ -572,7 +549,9 @@ async def get_project_budget(
         workspace_id=current_user.workspace_id,
         fiscal_year=fiscal_year,
         project_id=project_id,
-        department_id=department_id,
+        department_id=effective_dept_id,
+        department_ids=effective_dept_ids,
+        restrict_to_department_ids=restrict_to_department_ids,
         category=category
     )
 
@@ -622,17 +601,20 @@ async def sync_budget_from_aop(
     )
 
     try:
-        # Validate project exists and belongs to account
+        # Validate project exists, belongs to account, and (for non-admins) to an accessible department
         from core_platform.services.finance.capex import AOPProjectService
 
-        project_service = AOPProjectService(session)
+        user_ctx = UserContextService(session)
+        restrict_to_department_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
         project_result = await handler.execute_service(
             service_class=AOPProjectService,
             method_name="get_project_with_details",
             project_id=project_id,
             account_id=current_user.account_id,
             include_budget_summary=False,
-            include_linked_proposals=False
+            include_linked_proposals=False,
+            restrict_to_department_ids=restrict_to_department_ids,
         )
 
         if not project_result.success:

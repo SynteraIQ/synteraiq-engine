@@ -28,6 +28,7 @@ from core_platform.repositories.playbook_repository import PlaybookRepository
 from core_platform.repositories.finance.capex.aop.aop_project import AOPProjectRepository
 from core_platform.utils.logging import get_logger
 from api_gateway.dependencies.department_access import resolve_department_access
+from core_platform.services.core.user_context_service import UserContextService
 from core_platform.utils.fiscal_year import get_current_fiscal_year
 from api_gateway.utils.pagination_helper import build_paginated_response
 
@@ -258,10 +259,18 @@ async def get_project_insights(
     handler = ServiceHandler(session, current_user)
 
     try:
+        # Treat legacy `department` as a UUID filter when `department_id` is not set (same as search).
+        requested_department_id = department_id
+        if requested_department_id is None and department:
+            try:
+                requested_department_id = UUID(str(department))
+            except (ValueError, TypeError):
+                pass
+
         # Enforce department access: admin sees all; non-admin restricted to their memberships.
         # If the frontend also passes department_ids, intersect with membership-scoped ids.
         effective_dept_id, effective_dept_ids = await resolve_department_access(
-            session, current_user.id, department_id
+            session, current_user.id, requested_department_id
         )
         # Merge frontend-supplied department_ids with access-scoped ids
         if department_ids and effective_dept_ids is not None:
@@ -415,6 +424,7 @@ async def export_projects(
 async def get_project_details(
     playbook_slug: str,
     project_id: UUID,
+    ctx: ResolvedContext = Depends(resolve_context),
     include_budget_summary: bool = Query(True, description="Include budget summary"),
     include_linked_proposals: bool = Query(True, description="Include linked proposals"),
     # Authentication only - READ is public to all authenticated users
@@ -434,13 +444,19 @@ async def get_project_details(
     try:
         logger.info(f"Fetching AOP project details: {project_id}")
 
+        user_ctx = UserContextService(session)
+        restrict_to_department_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
         result = await handler.execute_service(
             service_class=AOPProjectService,
             method_name="get_project_with_details",
             project_id=project_id,
             account_id=current_user.account_id,
             include_budget_summary=include_budget_summary,
-            include_linked_proposals=include_linked_proposals
+            include_linked_proposals=include_linked_proposals,
+            playbook_id=ctx.playbook_id,
+            workspace_id=ctx.workspace_id,
+            restrict_to_department_ids=restrict_to_department_ids,
         )
 
         if not result.success:

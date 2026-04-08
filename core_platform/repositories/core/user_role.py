@@ -72,16 +72,17 @@ class UserRoleRepository(AuditedRepository[UserRole]):
         Raises:
             ValueError: If assignment is invalid or conflicts exist
         """
-        # Validate scope (can't have both account and workspace)
-        if account_id and workspace_id:
-            raise ValueError("Cannot assign role with both account and workspace scope")
+        # Account-scoped assignments only (workspace columns removed from user_roles)
+        if not account_id:
+            raise ValueError("account_id is required for role assignment")
+        # Legacy clients may still send workspace_id; it is ignored (no DB column).
 
         # Include soft-deleted rows so we can restore instead of violating uq_user_roles_assignment
         existing = await self.get_user_role(
             user_id=user_id,
             role_id=role_id,
             account_id=account_id,
-            workspace_id=workspace_id,
+            workspace_id=None,
             include_deleted=True,
         )
 
@@ -98,29 +99,15 @@ class UserRoleRepository(AuditedRepository[UserRole]):
                 return restored
             return existing
 
-        # Derive scope fields
-        if account_id and not workspace_id:
-            scope_type = "account"
-            scope_id = account_id
-        elif workspace_id and not account_id:
-            scope_type = "workspace"
-            scope_id = workspace_id
-        else:
-            # Default to account scope if only role_id/user_id provided without explicit scope
-            # In practice, callers must pass one of account_id or workspace_id
-            scope_type = "account"
-            scope_id = account_id
-
-        # Create new assignment (populate both new scope fields and legacy fields)
+        now = datetime.now(timezone.utc)
         user_role = await self.create(
             user_id=user_id,
             role_id=role_id,
-            scope_type=scope_type,
-            scope_id=scope_id,
             account_id=account_id,
-            workspace_id=workspace_id,
+            assigned_by=self.current_user_id,
+            assigned_at=now,
             created_by=self.current_user_id,
-            updated_by=self.current_user_id
+            updated_by=self.current_user_id,
         )
 
         # TODO: Implement audit logging

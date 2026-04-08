@@ -192,20 +192,10 @@ class UserRole(BaseEntity, SoftDeleteMixin):
         return datetime.utcnow() > self.expires_at
 
     def set_scope(self, scope_type: str, scope_id: UUID):
-        """Set the scope type and ID, updating legacy fields for compatibility."""
-        self.scope_type = scope_type
-        self.scope_id = scope_id
-
-        # Update legacy fields for backward compatibility
-        if scope_type == "account":
-            self.account_id = scope_id
-            self.workspace_id = None
-        elif scope_type == "workspace":
-            # Note: You'll need to fetch the workspace to get account_id
-            self.workspace_id = scope_id
-        elif scope_type == "resource":
-            # Resource-level permissions don't use legacy fields
-            pass
+        """Account-level assignments only; scope_id must be the account UUID."""
+        if scope_type != "account":
+            raise ValueError("Only account-scoped role assignments are supported")
+        self.account_id = scope_id
 
     @property
     def is_active(self) -> bool:

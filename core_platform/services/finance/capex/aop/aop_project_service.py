@@ -1356,6 +1356,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         workspace_id: Optional[UUID],
         fiscal_year: int,
         department_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
         min_available: float = 0.0
     ) -> ServiceResult[List[Dict[str, Any]]]:
         """
@@ -1365,7 +1366,8 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             account_id: Account UUID
             workspace_id: Optional workspace UUID
             fiscal_year: Fiscal year to filter
-            department_id: Optional department ID (if None, fetches from all departments)
+            department_id: Optional department ID (if set, filters to that department)
+            department_ids: When department_id is None, scope to these UUIDs ([] = no rows; None = all departments)
             min_available: Minimum available budget threshold
 
         Returns:
@@ -1374,10 +1376,12 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         try:
             # Get projects using list_by_account (works for both specific department and all departments)
             # This ensures consistent relationship loading with list_projects
+            dept_ids_arg = department_ids if department_id is None else None
             projects = await self._project_repo.list_by_account(
                 account_id=account_id,
                 workspace_id=workspace_id,  # Optional - will fetch all if None
                 dept_id=department_id,  # Filter by department if provided
+                dept_ids=dept_ids_arg,
                 fiscal_year=fiscal_year,  # Filter by fiscal year
                 limit=10000,  # Get all projects
                 offset=0
@@ -1385,7 +1389,7 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
 
             logger.info(
                 f"Found {len(projects)} projects for account {account_id}, "
-                f"department={department_id or 'ALL'}, "
+                f"department={department_id or dept_ids_arg or 'ALL'}, "
                 f"workspace_id={workspace_id or 'ALL'}, fiscal_year={fiscal_year}"
             )
 
@@ -1805,7 +1809,10 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         project_id: UUID,
         account_id: UUID,
         include_linked_proposals: bool = True,
-        include_budget_summary: bool = True
+        include_budget_summary: bool = True,
+        playbook_id: Optional[UUID] = None,
+        workspace_id: Optional[UUID] = None,
+        restrict_to_department_ids: Optional[List[UUID]] = None,
     ) -> ServiceResult:
         """
         Get AOP project with comprehensive details.
@@ -1829,14 +1836,38 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         from core_platform.entities.finance.capex.cross_utilization_allocation import CrossUtilizationAllocation
 
         try:
-            # Get project with years (use find_by_id which has eager loading)
-            project = await self._project_repo.find_by_id(project_id)
+            project = await self._project_repo.find_by_id(
+                project_id=project_id,
+                account_id=account_id,
+            )
 
             if not project:
                 return ServiceResult.error_result(
                     message=f"AOP Project {project_id} not found",
                     errors=["PROJECT_NOT_FOUND"]
                 )
+
+            if playbook_id is not None and getattr(project, "playbook_id", None) != playbook_id:
+                return ServiceResult.error_result(
+                    message=f"AOP Project {project_id} not found",
+                    errors=["PROJECT_NOT_FOUND"]
+                )
+
+            if workspace_id is not None and getattr(project, "workspace_id", None) != workspace_id:
+                return ServiceResult.error_result(
+                    message=f"AOP Project {project_id} not found",
+                    errors=["PROJECT_NOT_FOUND"]
+                )
+
+            if restrict_to_department_ids is not None:
+                if (
+                    project.department_id is None
+                    or project.department_id not in restrict_to_department_ids
+                ):
+                    return ServiceResult.error_result(
+                        message=f"AOP Project {project_id} not found",
+                        errors=["PROJECT_NOT_FOUND"]
+                    )
 
             dept = getattr(project, "department_entity", None)
 
