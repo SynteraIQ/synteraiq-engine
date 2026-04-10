@@ -1932,7 +1932,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         proposal_id: UUID,
         workspace_id: Optional[UUID] = None,
         session: Optional[AsyncSession] = None,
-        account_id: Optional[UUID] = None
+        account_id: Optional[UUID] = None,
+        restrict_to_department_ids: Optional[List[UUID]] = None,
     ) -> Optional[CapExProposal]:
         """
         Get a CapEx proposal by ID using repository pattern.
@@ -1956,13 +1957,21 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         if proposal and workspace_id and proposal.workspace_id != workspace_id:
             return None  # Security check
 
+        if proposal and restrict_to_department_ids is not None:
+            if (
+                proposal.department_id is None
+                or proposal.department_id not in restrict_to_department_ids
+            ):
+                return None
+
         return proposal
 
     async def get_proposal_with_result(
         self,
         proposal_id: UUID,
         workspace_id: Optional[UUID] = None,
-        account_id: Optional[UUID] = None
+        account_id: Optional[UUID] = None,
+        restrict_to_department_ids: Optional[List[UUID]] = None,
     ) -> ServiceResult[CapExProposal]:
         """
         Get a CapEx proposal by ID - ServiceResult wrapper for router use.
@@ -1977,7 +1986,13 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         Returns:
             ServiceResult with enriched CapExProposal entity or error
         """
-        proposal = await self.get_proposal(proposal_id, workspace_id, None, account_id)
+        proposal = await self.get_proposal(
+            proposal_id,
+            workspace_id,
+            None,
+            account_id,
+            restrict_to_department_ids=restrict_to_department_ids,
+        )
 
         if not proposal:
             return ServiceResult.error_result(
@@ -2000,6 +2015,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         proposal_no: str,
         workspace_id: Optional[UUID] = None,
         account_id: Optional[UUID] = None,
+        restrict_to_department_ids: Optional[List[UUID]] = None,
     ) -> ServiceResult[CapExProposal]:
         """
         Get a CapEx proposal by its proposal number - ServiceResult wrapper.
@@ -2029,6 +2045,16 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 message="Proposal does not belong to the current workspace",
                 errors=["WORKSPACE_MISMATCH"],
             )
+
+        if restrict_to_department_ids is not None:
+            if (
+                proposal.department_id is None
+                or proposal.department_id not in restrict_to_department_ids
+            ):
+                return ServiceResult.error_result(
+                    message=f"Proposal with number {proposal_no} not found",
+                    errors=["PROPOSAL_NOT_FOUND"],
+                )
 
         enriched_proposals = await self._enrich_proposals_batch([proposal])
         enriched_proposal = enriched_proposals[0] if enriched_proposals else proposal
@@ -2271,7 +2297,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
     async def get_metadata(
         self,
         account_id: UUID,
-        workspace_id: Optional[UUID] = None
+        workspace_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get metadata for filtering proposals.
@@ -2279,6 +2306,7 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace UUID for filtering
+            department_ids: When set (non-admin), restrict aggregates to proposals in these departments
 
         Returns:
             ServiceResult with metadata dictionary
@@ -2286,7 +2314,8 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         try:
             metadata = await self._proposal_repo.get_filter_metadata(
                 account_id=account_id,
-                workspace_id=workspace_id
+                workspace_id=workspace_id,
+                department_ids=department_ids,
             )
 
             return ServiceResult.success_result(

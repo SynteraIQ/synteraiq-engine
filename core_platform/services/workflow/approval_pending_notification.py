@@ -3,6 +3,10 @@ Notify approvers when a workflow step is awaiting their decision.
 
 Invoked from ``step_run_notifications.dispatch_notifications_for_step_transition``
 when ``StepRun`` status becomes ``waiting``, after ``ApprovalRequest`` exists.
+
+Recipients are derived from ``approval_requests.assigned_to`` (same lineage as the
+workflow step’s resolved assignees). Inbox/list visibility for proposals still uses
+``resolve_department_access`` on read APIs — do not conflate the two.
 """
 
 from __future__ import annotations

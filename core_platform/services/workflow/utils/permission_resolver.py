@@ -4,6 +4,11 @@ Workflow Permission Resolver - Centralized RBAC Logic
 This utility provides consistent permission checking across all workflow services.
 Used by both Query (can_approve/can_reject) and Command (execute action) services.
 
+**Not** the same as api_gateway.dependencies.department_access.resolve_department_access:
+that helper scopes **read APIs** using DepartmentMembership. This resolver decides
+whether the current user may **act** on a step (approve/reject), including
+BusinessRoleAssignment via RoleMap and step context department_id.
+
 Design Principles:
 1. Single source of truth for permission logic
 2. Runtime resolution of assignments (business roles, roles, users)

@@ -10,6 +10,11 @@ pattern used across all finance/capex routers:
     - If no filter supplied, automatically scope to their accessible departments.
   - Non-admin users with NO department memberships: sees nothing (empty result).
 
+This module scopes **data reads** (lists, aggregates, single-entity checks via
+restrict_to_department_ids). It does **not** authorize workflow **approve/reject**
+actions; those use WorkflowPermissionResolver + RoleMap (see
+core_platform/services/workflow/utils/permission_resolver.py).
+
 Usage in a router:
     from api_gateway.dependencies.department_access import resolve_department_access
 

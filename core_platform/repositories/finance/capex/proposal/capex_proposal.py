@@ -367,13 +367,19 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         result = await self.session.execute(stmt)
         return result.scalar() or 0
 
-    async def get_filter_metadata(self, account_id: UUID, workspace_id: Optional[UUID] = None) -> Dict[str, Any]:
+    async def get_filter_metadata(
+        self,
+        account_id: UUID,
+        workspace_id: Optional[UUID] = None,
+        department_ids: Optional[List[UUID]] = None,
+    ) -> Dict[str, Any]:
         """
         Get metadata for filtering proposals including available departments, statuses, priorities, categories, cross_util_types.
 
         Args:
             account_id: Account UUID
             workspace_id: Optional workspace UUID for filtering
+            department_ids: When not None, scope all aggregates to these departments (empty list yields empty-ish metadata)
 
         Returns:
             Dictionary with filter options and counts
@@ -382,6 +388,12 @@ class CapExProposalRepository(BaseRepository[CapExProposal]):
         base_filter = [CapExProposal.account_id == account_id]
         if workspace_id:
             base_filter.append(CapExProposal.workspace_id == workspace_id)
+
+        dept_clause = department_scope_clause(
+            CapExProposal.department_id, None, department_ids
+        )
+        if dept_clause is not None:
+            base_filter.append(dept_clause)
 
         # Get distinct departments with code and name (join with Department table)
         dept_stmt = (

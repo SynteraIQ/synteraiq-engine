@@ -34,6 +34,7 @@ from api_gateway.contracts.v1.common.pagination import (
     PaginationMeta
 )
 from core_platform.services.finance.capex import CapExProposalService, WorkflowSubmissionService, AttachmentService
+from core_platform.services.core.user_context_service import UserContextService
 from api_gateway.dependencies.department_access import resolve_department_access
 
 logger = logging.getLogger(__name__)
@@ -188,11 +189,15 @@ async def get_metadata(
     try:
         logger.info(f"Fetching proposal metadata for playbook: {playbook_slug}")
 
+        user_ctx = UserContextService(session)
+        metadata_department_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
         service_result = await handler.execute_service(
             service_class=CapExProposalService,
             method_name="get_metadata",
             account_id=current_user.account_id,
-            workspace_id=ctx.workspace_id
+            workspace_id=ctx.workspace_id,
+            department_ids=metadata_department_ids,
         )
 
         if not service_result.success:
@@ -233,12 +238,16 @@ async def get_proposal(
 
     handler = ServiceHandler(session, current_user)
 
+    user_ctx = UserContextService(session)
+    restrict_to_department_ids = await user_ctx.get_user_accessible_departments(current_user.id)
+
     service_result = await handler.execute_service(
         service_class=CapExProposalService,
         method_name="get_proposal_with_result",
         proposal_id=proposal_id,
         workspace_id=ctx.workspace_id,  # From resolved context
-        account_id=current_user.account_id
+        account_id=current_user.account_id,
+        restrict_to_department_ids=restrict_to_department_ids,
     )
 
     if not service_result.success:

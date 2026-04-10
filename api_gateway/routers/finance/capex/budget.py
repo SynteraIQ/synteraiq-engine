@@ -63,13 +63,7 @@ async def check_budget_availability(
     if fiscal_year is None:
         fiscal_year = get_current_fiscal_year()
 
-    user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
-    if accessible_dept_ids is not None and department_id not in accessible_dept_ids:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this department"
-        )
+    await resolve_department_access(session, current_user.id, department_id)
 
     handler = ServiceHandler(session, current_user)
 
@@ -128,24 +122,10 @@ async def search_budget_allocations(
     have access to that department; otherwise results are scoped to accessible_departments.
     """
     handler = ServiceHandler(session, current_user)
-    user_ctx = UserContextService(session)
-    accessible_dept_ids = await user_ctx.get_user_accessible_departments(current_user.id)
 
-    # Enforce department access: admin (None) sees all; non-admin restricted to accessible departments
-    effective_department_id = department_id
-    effective_department_ids = None
-    if accessible_dept_ids is not None:
-        if department_id:
-            if department_id not in accessible_dept_ids:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You do not have access to this department"
-                )
-            effective_department_id = department_id
-        else:
-            effective_department_ids = accessible_dept_ids
-            effective_department_id = None
-    # else: admin (None) - no restriction, use request params as-is
+    effective_department_id, effective_department_ids = await resolve_department_access(
+        session, current_user.id, department_id
+    )
 
     service_result = await handler.execute_service(
         service_class=BudgetQueryService,

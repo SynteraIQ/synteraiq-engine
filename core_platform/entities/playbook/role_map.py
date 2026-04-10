@@ -29,6 +29,11 @@ class RoleMap(BaseEntity, StandardEntityMixin):
     2. account + workspace + playbook + role
     3. account + playbook + role
     4. account + role (global)
+
+    Product policy (typical): department-scoped roles (e.g. HOD) should set
+    ``department_id`` on the RoleMap row; account-wide approvers (e.g. SPG, CEO)
+    may use ``department_id`` NULL. Data reads use DepartmentMembership via
+    ``resolve_department_access``; approval actions use WorkflowPermissionResolver.
     """
 
     __tablename__ = "role_maps"
