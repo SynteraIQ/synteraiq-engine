@@ -18,13 +18,14 @@ from uuid import UUID
 from datetime import datetime, timezone
 from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, and_
 
 from core_platform.repositories.finance.capex import CapExProposalRepository
 from core_platform.repositories.finance.budget_allocation_repository import BudgetAllocationRepository
 from core_platform.exceptions import BusinessException
 from core_platform.utils.logging import get_logger
-from core_platform.constants import PROPOSAL_STATUS_APPROVED
+from core_platform.constants import PROPOSAL_STATUS_APPROVED, STEP_STATUS_COMPLETED
+from core_platform.entities.workflow.step_run import StepRun
 
 logger = get_logger(__name__)
 
@@ -70,6 +71,39 @@ class CapExProposalWorkflowLifecycleHandler:
             )
 
         return self._budget_mutation_service
+
+    async def _stamp_final_approval_metadata(
+        self,
+        proposal,
+        workflow_run_id: UUID,
+    ) -> None:
+        """Persist approved_at / approved_by from the last completed approval step."""
+        if proposal.approved_at and proposal.approved_by:
+            return
+        stmt = (
+            select(StepRun.actor_id, StepRun.completed_at)
+            .where(
+                and_(
+                    StepRun.workflow_run_id == workflow_run_id,
+                    StepRun.step_type.in_(["approval", "approval_chain"]),
+                    StepRun.status == STEP_STATUS_COMPLETED,
+                    StepRun.actor_id.isnot(None),
+                )
+            )
+            .order_by(StepRun.sequence.desc())
+            .limit(1)
+        )
+        result = await self.session.execute(stmt)
+        row = result.first()
+        if not row:
+            if not proposal.approved_at:
+                proposal.approved_at = datetime.now(timezone.utc)
+            return
+        actor_id, completed_at = row[0], row[1]
+        if not proposal.approved_by and actor_id:
+            proposal.approved_by = actor_id
+        if not proposal.approved_at:
+            proposal.approved_at = completed_at or datetime.now(timezone.utc)
 
     async def on_workflow_started(
         self,
@@ -235,6 +269,9 @@ class CapExProposalWorkflowLifecycleHandler:
 
         # ✅ Only update status, don't touch is_locked property
         proposal.status = new_status
+
+        if new_status == "approved":
+            await self._stamp_final_approval_metadata(proposal, workflow_run_id)
 
         self.session.add(proposal)
 

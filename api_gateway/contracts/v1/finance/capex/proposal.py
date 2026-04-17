@@ -159,6 +159,15 @@ class CreateProposalRequest(BaseRequest):
         None,
         description="Total project budget (uses same currency as amount field)"
     )
+
+    fiscal_year: Optional[int] = Field(
+        None,
+        description=(
+            "Indian FY ending year (e.g. 2026 for FY 2025–26). "
+            "Should match playbook current_fiscal_year when provided; otherwise backend defaults."
+        ),
+    )
+
     total_budget_abs: Optional[Decimal] = Field(
         None,
         description="Total project budget converted to absolute rupees"
@@ -1279,6 +1288,10 @@ class ProposalListItemResponse(BaseResponse):
     total_budget: Optional[Decimal] = Field(
         None,
         description="Total project budget (same currency as amount)"
+    )
+    total_budget_display: Optional[str] = Field(
+        None,
+        description="Formatted total AOP project budget (planned across all fiscal years)"
     )
 
     # ========== Dates ==========

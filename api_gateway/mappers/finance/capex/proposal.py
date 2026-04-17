@@ -292,6 +292,18 @@ class CapExProposalMapper(BaseDisplayMapper):
             enriched_data.get('budget_reserved'), currency_unit
         )
 
+        project_tb = enriched_data.get("aop_project_total_budget")
+        project_tb_disp = enriched_data.get("aop_project_total_budget_display")
+        entity_tb = float(proposal.total_budget) if getattr(proposal, "total_budget", None) is not None else None
+        total_budget_value = project_tb if project_tb is not None else entity_tb
+        total_budget_display = project_tb_disp
+        if total_budget_display is None and total_budget_value is not None:
+            total_budget_display = CapExProposalMapper.format_currency(total_budget_value)
+
+        wf_final_at = enriched_data.get("workflow_final_approval_at")
+        raw_approved_at = proposal.approved_at if hasattr(proposal, "approved_at") else None
+        effective_approved_at = raw_approved_at or wf_final_at
+
         # Determine status semantics
         status_semantic = CapExProposalMapper.get_status_semantic(proposal.status)
         priority_semantic = 'high' if proposal.priority == 'high' else 'medium' if proposal.priority == 'medium' else 'low'
@@ -359,7 +371,7 @@ class CapExProposalMapper(BaseDisplayMapper):
             created_at=proposal.created_at,
             updated_at=proposal.updated_at,
             submitted_at=proposal.submitted_at if hasattr(proposal, 'submitted_at') else None,
-            approved_at=proposal.approved_at if hasattr(proposal, 'approved_at') else None,
+            approved_at=effective_approved_at,
 
             # Dates - Formatted display values
             created_at_display=CapExProposalMapper.format_date_only(proposal.created_at),
@@ -368,14 +380,15 @@ class CapExProposalMapper(BaseDisplayMapper):
             updated_at_relative=CapExProposalMapper.format_relative_time(proposal.updated_at),
             submitted_at_display=CapExProposalMapper.format_date_only(proposal.submitted_at) if proposal.submitted_at else None,
             submitted_at_relative=CapExProposalMapper.format_relative_time(proposal.submitted_at) if proposal.submitted_at else None,
-            approved_at_display=CapExProposalMapper.format_date_only(proposal.approved_at) if proposal.approved_at else None,
-            approved_at_relative=CapExProposalMapper.format_relative_time(proposal.approved_at) if proposal.approved_at else None,
+            approved_at_display=CapExProposalMapper.format_date_only(effective_approved_at) if effective_approved_at else None,
+            approved_at_relative=CapExProposalMapper.format_relative_time(effective_approved_at) if effective_approved_at else None,
 
             # Project Management (for edit form and draft display)
             pm_name=proposal.pm_name if hasattr(proposal, 'pm_name') else None,
             proposed_start_date=proposal.proposed_start_date if hasattr(proposal, 'proposed_start_date') else None,
             proposed_end_date=proposal.proposed_end_date if hasattr(proposal, 'proposed_end_date') else None,
-            total_budget=float(proposal.total_budget) if getattr(proposal, 'total_budget', None) else None,
+            total_budget=total_budget_value,
+            total_budget_display=total_budget_display,
 
             # Cross-Utilization
             cross_util_type=proposal.cross_util_type if hasattr(proposal, 'cross_util_type') else None,

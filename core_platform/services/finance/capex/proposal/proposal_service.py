@@ -1823,9 +1823,17 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 errors=["MISSING_PLAYBOOK_ID"]
             )
 
-        # Use backend utility to get correct fiscal year (Indian FY: April to March)
+        # Prefer client/playbook FY; fall back to calendar FY (April–March convention)
         from core_platform.utils.fiscal_year import get_current_fiscal_year
-        fiscal_year = get_current_fiscal_year()
+
+        fy_raw = additional_data.get("fiscal_year")
+        if fy_raw is not None:
+            try:
+                fiscal_year = int(fy_raw)
+            except (TypeError, ValueError):
+                fiscal_year = get_current_fiscal_year()
+        else:
+            fiscal_year = get_current_fiscal_year()
 
         proposal = CapExProposal(
             name=name,
@@ -3434,6 +3442,52 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
         # Batch fetch all required data in parallel
         # ========================================
 
+        # Resolve final approver / completion time from workflow when proposal row is missing them
+        from sqlalchemy import and_, select
+        from core_platform.entities.workflow.step_run import StepRun
+        from core_platform.constants import STEP_STATUS_COMPLETED
+
+        wr_ids = list(
+            {
+                p.workflow_run_id
+                for p in proposals
+                if p.status == "approved"
+                and p.workflow_run_id
+                and (not p.approved_by or not p.approved_at)
+            }
+        )
+        final_actor_by_wr = {}
+        final_completed_at_by_wr = {}
+        if wr_ids:
+            stmt = (
+                select(
+                    StepRun.workflow_run_id,
+                    StepRun.actor_id,
+                    StepRun.sequence,
+                    StepRun.completed_at,
+                )
+                .where(
+                    and_(
+                        StepRun.workflow_run_id.in_(wr_ids),
+                        StepRun.step_type.in_(["approval", "approval_chain"]),
+                        StepRun.status == STEP_STATUS_COMPLETED,
+                        StepRun.actor_id.isnot(None),
+                    )
+                )
+                .order_by(StepRun.workflow_run_id, StepRun.sequence.desc())
+            )
+            res = await self.session.execute(stmt)
+            seen_wr: set = set()
+            for row in res:
+                wr_id = row.workflow_run_id
+                if wr_id in seen_wr:
+                    continue
+                seen_wr.add(wr_id)
+                final_actor_by_wr[wr_id] = row.actor_id
+                final_completed_at_by_wr[wr_id] = row.completed_at
+                if row.actor_id:
+                    user_ids.add(row.actor_id)
+
         # ✅ Use mixins for batch fetching (reusable across all services)
         users_map = await self.batch_fetch_users(user_ids)
         departments_map = await self.batch_fetch_departments(department_ids)
@@ -3501,7 +3555,14 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
             creator = users_map.get(proposal.created_by) if proposal.created_by else None
             updater = users_map.get(proposal.updated_by) if proposal.updated_by else None
             submitter = users_map.get(proposal.submitted_by) if proposal.submitted_by else None
-            approver = users_map.get(proposal.approved_by) if proposal.approved_by else None
+            resolved_approver_id = proposal.approved_by
+            if (
+                not resolved_approver_id
+                and proposal.status == "approved"
+                and proposal.workflow_run_id
+            ):
+                resolved_approver_id = final_actor_by_wr.get(proposal.workflow_run_id)
+            approver = users_map.get(resolved_approver_id) if resolved_approver_id else None
 
             # Debug logging for this proposal
             logger.debug(f"🔍 Proposal {proposal.id} ({proposal.proposal_no}):")
@@ -3585,6 +3646,23 @@ class CapExProposalService(BaseService, UserFetchMixin, DepartmentFetchMixin):
                 enriched['budget_available_display'] = None
                 enriched['budget_allocated_display'] = None
                 enriched['budget_reserved_display'] = None
+
+            # Total AOP project budget (all years) — from BudgetQueryService, not proposal.total_budget alone
+            if budget_info:
+                enriched["aop_project_total_budget"] = budget_info.get("total_budget")
+                enriched["aop_project_total_budget_display"] = budget_info.get(
+                    "total_budget_display"
+                )
+
+            wf_final_at = None
+            if (
+                proposal.status == "approved"
+                and not proposal.approved_at
+                and proposal.workflow_run_id
+            ):
+                wf_final_at = final_completed_at_by_wr.get(proposal.workflow_run_id)
+            if wf_final_at is not None:
+                enriched["workflow_final_approval_at"] = wf_final_at
 
             enriched_proposals.append(enriched)
 
