@@ -16,7 +16,7 @@ class IntegrationToken(BaseEntity, TenantScopedMixin):
     Persistent token storage for integrations.
     
     Stores refresh tokens and long-lived tokens encrypted in PostgreSQL.
-    Access tokens are stored in Redis for fast lookup.
+    Access tokens may be cached by the integration layer for fast lookup.
     
     Attributes:
         user_integration_id: Reference to user's integration

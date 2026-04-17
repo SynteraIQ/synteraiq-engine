@@ -1,13 +1,15 @@
 """
 CapEx Attachment Service
 
-Handles file uploads, AI processing, and storage for CapEx proposals.
+Handles file uploads, optional text extraction, and storage for CapEx proposals.
 Supports on-premise deployment with local storage, virus scanning, and encryption.
+No vector / RAG embedding pipeline (autofill uses its own path; chat is separate).
 """
 
 import os
 import hashlib
 import logging
+import boto3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
@@ -31,6 +33,37 @@ from core_platform.utils.file_utils import get_file_extension, is_safe_file_type
 
 logger = logging.getLogger(__name__)
 
+
+def _presigned_s3_get_url(storage_path: str, expiration: int) -> Optional[str]:
+    """Build a GET presigned URL for an object in the configured bucket or s3:// URL."""
+    from core_platform.config import settings
+
+    bucket = settings.AWS_S3_BUCKET
+    key = storage_path
+    if storage_path.startswith("s3://"):
+        rest = storage_path[5:]
+        parts = rest.split("/", 1)
+        if len(parts) != 2:
+            logger.error("Invalid s3:// storage_path: %s", storage_path)
+            return None
+        bucket, key = parts[0], parts[1]
+    if not bucket:
+        logger.error("AWS_S3_BUCKET is not configured")
+        return None
+
+    client = boto3.client(
+        "s3",
+        aws_access_key_id=settings.AWS_ACCESS_KEY_ID or None,
+        aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY or None,
+        region_name=settings.AWS_REGION or "us-east-1",
+    )
+    return client.generate_presigned_url(
+        ClientMethod="get_object",
+        Params={"Bucket": bucket, "Key": key.lstrip("/")},
+        ExpiresIn=expiration,
+    )
+
+
 # Configuration constants
 DEFAULT_MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB
 DEFAULT_MAX_TEXT_LENGTH = 500000  # 500KB
@@ -46,7 +79,6 @@ class AttachmentService(BaseService):
     - Secure file storage with encryption
     - Virus scanning integration
     - AI text extraction and processing
-    - Vector embeddings for semantic search
     - Automated retention management
     """
 
@@ -172,7 +204,6 @@ class AttachmentService(BaseService):
 
             # 5. AI Processing (if enabled) - BEFORE encryption
             extracted_text = None
-            vector_embeddings = None
             ai_summary = None
             ai_metadata = None
 
@@ -181,9 +212,6 @@ class AttachmentService(BaseService):
 
                 # Extract text content BEFORE encryption
                 extracted_text = await self._extract_text(file_path)
-
-                # Generate embeddings
-                vector_embeddings = await self._generate_embeddings(extracted_text)
 
                 # Generate AI summary
                 ai_summary = await self._generate_summary(extracted_text)
@@ -212,7 +240,7 @@ class AttachmentService(BaseService):
                 description=description,
                 attachment_type=attachment_type,
                 extracted_text=extracted_text,
-                vector_embeddings=vector_embeddings,
+                vector_embeddings=None,
                 ai_summary=ai_summary,
                 ai_metadata=ai_metadata,
                 public_url=public_url
@@ -550,40 +578,6 @@ class AttachmentService(BaseService):
                     continue
             return ""
 
-    async def _generate_embeddings(self, text: str) -> Optional[Dict[str, Any]]:
-        """Generate vector embeddings for semantic search"""
-        try:
-            if not text:
-                return None
-
-            logger.info("Generating vector embeddings...")
-
-            # Integration with embedding service (OpenAI, local model, etc.)
-            # This is a placeholder - implement based on your embedding solution
-
-            # Example OpenAI integration:
-            # import openai
-            # response = openai.Embedding.create(
-            #     input=text,
-            #     model="text-embedding-ada-002"
-            # )
-            # embeddings = response['data'][0]['embedding']
-
-            # For now, return a placeholder structure
-            embeddings = {
-                "model": "placeholder",
-                "dimensions": 1536,
-                "vectors": [0.0] * 1536,  # Placeholder vector
-                "generated_at": datetime.now(timezone.utc).isoformat()
-            }
-
-            logger.info("Embeddings generated successfully")
-            return embeddings
-
-        except Exception as e:
-            logger.error(f"Embedding generation failed: {e}")
-            return None
-
     async def _generate_summary(self, text: str) -> Optional[str]:
         """Generate AI summary of document content"""
         try:
@@ -861,7 +855,7 @@ class AttachmentService(BaseService):
         query: str,
         limit: int = 20
     ) -> ServiceResult:
-        """Search attachments using full-text search and vector similarity"""
+        """Search attachments using repository full-text / text matching."""
         try:
             attachments = await self._attachment_repo.search_by_text(
                 account_id, workspace_id, query, limit
@@ -1051,27 +1045,20 @@ class AttachmentService(BaseService):
                         errors=["FILE_NOT_FOUND"]
                     )
 
-            # Generate presigned URL for S3
             try:
-                from core_platform.services.iq_framework.components.storage import StorageFactory
-
-                # Initialize S3 storage
-                storage = StorageFactory.create_storage("s3")
-                presigned_url = storage.generate_presigned_url(
-                    file_path=attachment.storage_path,
-                    expiration=expiration,
-                    http_method="GET"
+                presigned_url = _presigned_s3_get_url(
+                    attachment.storage_path, expiration
                 )
-
                 if not presigned_url:
                     return ServiceResult.error_result(
                         message="Failed to generate download URL",
-                        errors=["PRESIGNED_URL_GENERATION_FAILED"]
+                        errors=["PRESIGNED_URL_GENERATION_FAILED"],
                     )
 
                 logger.info(
-                    f"Generated presigned download URL for attachment {attachment_id} "
-                    f"(expires in {expiration}s)"
+                    "Generated presigned download URL for attachment %s (expires in %ss)",
+                    attachment_id,
+                    expiration,
                 )
 
                 return ServiceResult.success_result(
@@ -1081,21 +1068,20 @@ class AttachmentService(BaseService):
                         "content_type": attachment.file_type,
                         "file_size": attachment.file_size,
                         "expires_in": expiration,
-                        "storage_type": "s3"
+                        "storage_type": "s3",
                     },
                     message="Presigned download URL generated",
                     metadata={
                         "attachment_id": str(attachment_id),
                         "storage_path": attachment.storage_path,
-                        "expires_in": expiration
-                    }
+                        "expires_in": expiration,
+                    },
                 )
-
-            except ImportError as e:
-                logger.error(f"Storage factory not available: {e}")
+            except Exception as e:
+                logger.error("S3 presign failed: %s", e, exc_info=True)
                 return ServiceResult.error_result(
                     message="Storage configuration error",
-                    errors=["STORAGE_UNAVAILABLE"]
+                    errors=["STORAGE_UNAVAILABLE"],
                 )
 
         except Exception as e:

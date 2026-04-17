@@ -85,18 +85,15 @@ class AgentRegistry:
         """Register core agents (built-in, available to all)"""
         # Import core agents
         from flow.agents.core.start_agent import StartAgent
-        from flow.agents.core.end_agent import EndAgent
         from flow.agents.core.approval_agent import ApprovalAgent
         from flow.agents.core.resolve_approvers import ResolveApproversAgent
 
         # NEW: Minimal autonomous agents (universal, works with any entity/playbook)
         from flow.agents.core.entity_agent import EntityAgent
         from flow.agents.core.workflow_agent import WorkflowAgent
-        from flow.agents.core.data_agent import DataAgent
         from flow.agents.core.notification_agent import NotificationAgent
 
         self.register_core("start", StartAgent)
-        self.register_core("end", EndAgent)
         self.register_core("approval", ApprovalAgent)
         self.register_core("approval_agent", ApprovalAgent)  # Also register with _agent suffix for compatibility
         self.register_core("resolve_approvers_agent", ResolveApproversAgent)
@@ -104,20 +101,19 @@ class AgentRegistry:
         # NEW: Register autonomous agents
         self.register_core("entity_agent", EntityAgent)
         self.register_core("workflow_agent", WorkflowAgent)
-        self.register_core("data_agent", DataAgent)
         self.register_core("notification_agent", NotificationAgent)
 
         logger.info(f"Registered {len(self._core_agents)} core agents")
 
     def _initialize_domain_agents(self):
-        """Register domain-specific agents"""
-        # TODO: Re-enable domain agents once their dependencies are fixed
-        # Finance domain agents require missing helpers/services:
-        # - BudgetCheckAgent needs BudgetCheckHelper
-        # - BudgetTransferAgent needs BudgetTransferHelper
-        # - CrossUtilizationAgent needs CrossUtilizationService
+        """Register domain-specific agents (none registered globally today)."""
+        # Finance helpers (BudgetCheckAgent, BudgetTransferAgent) are invoked lazily from
+        # WorkflowAgent and are not registered here—see flow.agents.core.workflow_agent.
 
-        logger.info(f"Registered {len(self._domain_agents)} domain agents (currently 0 - domain agents disabled)")
+        logger.info(
+            "Registered %s domain agents",
+            len(self._domain_agents),
+        )
 
     def register_core(
         self,

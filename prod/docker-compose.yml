@@ -80,25 +80,6 @@ services:
       - synteraiq
     restart: unless-stopped
 
-  # Redis Cache
-  redis:
-    image: redis:7-alpine
-    container_name: synteraiq-redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - synteraiq
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-    command: redis-server --appendonly yes --maxmemory 1gb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-redis123}
-
   engineapi:
     # image: ghcr.io/synteraiq/web:1.15.0
     image: ghcr.io/synteraiq/engine:main-9aa6606
@@ -109,7 +90,6 @@ services:
     depends_on:
       - postgres
       - temporal
-      - redis
     environment:
       # Match .env.example database environment variables
       DATABASE_URL: "postgresql://doadmin:AVNS_7Y6tPnUdEVVOt2UFSFx@db-postgresql-sfo2-01246-do-user-24163332-0.e.db.ondigitalocean.com:25060/defaultdb"
@@ -119,16 +99,8 @@ services:
       OPENAI_API_KEY: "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"
       DB_PASSWORD: AVNS_7Y6tPnUdEVVOt2UFSFx
       DB_NAME: defaultdb
-      PINECONE_API_KEY: "pcsk_3S2STa_4btY1RKRExDu5B9gAquGrKonZX7FYeRKE647gETh3B6LQ88NDULnyPhtSgx5Ao4"
-      PINECONE_ENVIRONMENT: "us-east-1"
-      PINECONE_INDEX_NAME: "synteraiq-knowledge"
       # SSL Configuration for cloud database
       # DB_SSL_MODE: require
-      # Redis Configuration
-      REDIS_URL: "rediss://default:AVNS_F3hgW8nfH6AINOe0SxJ@db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com:25061"
-      REDIS_HOST: db-valkey-sfo2-22465-do-user-24163332-0.f.db.ondigitalocean.com
-      REDIS_PORT: 25061
-      REDIS_PASSWORD: AVNS_F3hgW8nfH6AINOe0SxJ
       AWS_ACCESS_KEY_ID: "AKIAQ4J5YEE7TPBPMXUN"
       AWS_SECRET_ACCESS_KEY: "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"
       SYNTERAIQ_S3_BUCKET_NAME: "synteraiq-bucket"
@@ -163,8 +135,6 @@ volumes:
   postgres_data:
     driver: local
   temporal_data:
-    driver: local
-  redis_data:
     driver: local
 
 networks:

@@ -1,27 +1,19 @@
 """
-SynteraIQ AI Platform - Unified AI/Agent Architecture
+SynteraIQ AI Platform (handover build)
 
-This module consolidates all AI capabilities into a single, modular platform.
+Provides simple chat LLM access and CapEx autofill; heavy agent/tool stacks were removed.
 
-Main Components:
-- orchestration: Agent selection and execution management
-- context: Context building and memory management  
-- gateway: LLM routing, caching, and cost management
-- tools: Universal tool registry (agents + workflows)
-- agents: Agent framework and specialized agents
-- core: Core AI capabilities (embeddings, vectors, chunking, prompts)
-- observability: Tracing, metrics, audit, cost tracking
-- config: Configuration management and hot reload
+Main components:
+- llm_gateway: SimpleLLMClient, ChatSimpleGateway, providers, prompts
+- autofill: AutofillAgent and field extraction
+- core: autofill document parsing (autofill_documents)
 
 Usage:
-    from ai_platform import process_message
-    from ai_platform.tools import tool_registry
-    from ai_platform.agents import agent_registry
+    from ai_platform.llm_gateway import ChatSimpleGateway, create_chat_llm_client
+    from ai_platform.autofill import AutofillAgent
 """
 
 __version__ = "0.1.0"
 __author__ = "SynteraIQ AI Platform Team"
 
-# Public API exports will be added as modules are implemented
-__all__ = []
-
+__all__: list[str] = []

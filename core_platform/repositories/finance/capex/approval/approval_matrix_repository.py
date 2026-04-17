@@ -117,6 +117,9 @@ class ApprovalMatrixRepository(BaseRepository[ApprovalMatrix]):
 
         Returns:
             True if all conditions match
+
+        Band boundary example: matrices with amount_min/max (0, 10) and (10, 20) in the same unit mean
+        amounts >= 0 and < 10 for the first, and >= 10 and < 20 for the second; amount exactly 10 matches only the second.
         """
         import logging
         logger = logging.getLogger(__name__)

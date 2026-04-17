@@ -595,6 +595,20 @@ class AccountService(BaseService):
             new_account_repo = AccountRepository(await self.get_session())
             account_fresh = await new_account_repo.get_by_id(setup_account_id)
 
+            # Handover: ensure CapEx playbook row exists (startup also seeds all accounts).
+            try:
+                from core_platform.services.playbook_service import PlaybookService
+
+                pb_svc = PlaybookService(await self.get_session())
+                seed_res = await pb_svc.seed_native_playbooks(
+                    account_id=setup_account_id,
+                    user_id=user_id,
+                )
+                if not seed_res.success:
+                    logger.warning("CapEx playbook seed after account setup: %s", seed_res.message)
+            except Exception as exc:
+                logger.warning("CapEx playbook seed after account setup failed (non-fatal): %s", exc)
+
             return {
                 "account": account_fresh,
                 "admin_info": admin_info,

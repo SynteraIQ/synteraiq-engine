@@ -108,31 +108,8 @@ async def send_message(
         account_id = current_user.account_id
         workspace_id = current_user.workspace_id
 
-        # If no session_id provided, get or create session based on workspace
-        from core_platform.services.chat.chat_session_service import ChatSessionService
-
-        # Determine playbook_id from workspace
-        # TODO: In future, look up workspace's playbook from config
-        # For now, all workspaces use "capex" playbook (this is a CapEx platform)
+        # Playbook id for agent routing (no server-side chat session creation / history).
         playbook_id = "capex" if workspace_id else None
-
-        if not session_id:
-            # Get or create playbook-scoped session (per user + workspace)
-            chat_session_service = ChatSessionService(
-                session=session,
-                current_user_id=current_user.id,
-                request_id=request_id
-            )
-
-            chat_session = await chat_session_service.get_or_create_playbook_session(
-                user_id=user_id,
-                workspace_id=workspace_id,
-                account_id=account_id,
-                playbook_id=playbook_id or "unified"
-            )
-
-            session_id = chat_session.id
-            await session.commit()  # Commit session creation
 
         logger.info(
             f"Processing chat message for user: {current_user.email}",
@@ -307,24 +284,6 @@ async def stream_chat_message(
     account_id = current_user.account_id
     workspace_id = current_user.workspace_id
     playbook_id = "capex" if workspace_id else None
-
-    # Get or create session if needed
-    from core_platform.services.chat.chat_session_service import ChatSessionService
-
-    if not session_id:
-        chat_session_service = ChatSessionService(
-            session=session,
-            current_user_id=current_user.id,
-            request_id=request_id
-        )
-        chat_session = await chat_session_service.get_or_create_playbook_session(
-            user_id=user_id,
-            workspace_id=workspace_id,
-            account_id=account_id,
-            playbook_id=playbook_id or "unified"
-        )
-        session_id = chat_session.id
-        await session.commit()
 
     logger.info(
         f"Starting streaming chat for user: {current_user.email}",

@@ -23,7 +23,7 @@ from ai_platform.autofill.ports import (
     AutofillFieldResult,
     AutofillSuggestion,
 )
-from ai_platform.core.document_ingestion import DocumentPayload, DocumentType, ExtractionMethod
+from ai_platform.core.autofill_documents import DocumentPayload, DocumentType, ExtractionMethod
 
 logger = logging.getLogger(__name__)
 

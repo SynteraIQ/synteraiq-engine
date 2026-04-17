@@ -16,16 +16,25 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.utils.transaction import transactional
 from core_platform.utils.logging import get_logger
-from ai_platform.agents.tools import ToolContext, ToolExecutionError, ToolRegistry
-from ai_platform.agents.playbook_agent import PlaybookAgentRegistry
-from ai_platform.agents.playbooks import CapExPlaybookAgent
-from ai_platform.agents.unified_agent import UnifiedAgent
-from ai_platform.llm_gateway import create_llm_client
-from ai_platform.llm_gateway.client import LLMClient, LLMExecutorRequest
+from ai_platform.llm_gateway.chat_simple_client import ChatSimpleGateway, create_chat_llm_client
+from ai_platform.llm_gateway.types import LLMExecutorRequest
 
 logger = get_logger(__name__)
 
-_chat_llm_client_cache: Optional[LLMClient] = None
+
+class _SimpleChatAgent:
+    """Lightweight agent stand-in when playbook/tool agents are not bundled (handover build)."""
+
+    def get_system_prompt(self) -> List[str]:
+        return [
+            "You assist with enterprise CapEx and workflow topics.",
+            "This deployment does not expose database tools; give general guidance and suggest using the product UI for live data.",
+        ]
+
+
+_SIMPLE_CHAT_AGENT = _SimpleChatAgent()
+
+_chat_llm_client_cache: Optional[ChatSimpleGateway] = None
 
 
 class ContextBudgetManager:
@@ -218,10 +227,10 @@ class ChatServiceError(Exception):
         self.details = details or {}
 
 
-def _get_default_chat_llm_client() -> LLMClient:
+def _get_default_chat_llm_client() -> ChatSimpleGateway:
     global _chat_llm_client_cache
     if _chat_llm_client_cache is None:
-        _chat_llm_client_cache = create_llm_client(
+        _chat_llm_client_cache = create_chat_llm_client(
             enable_routing=True,
             enable_cache=True,
             openai_config={"default_model": "gpt-4o-mini"}
@@ -273,16 +282,13 @@ class ChatService(BaseService):
     - Audit logging
     """
 
-    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None, llm_client: Optional[LLMClient] = None):
+    def __init__(self, session: AsyncSession, current_user_id: Optional[UUID] = None, request_id: Optional[str] = None, llm_client: Optional[ChatSimpleGateway] = None):
         super().__init__(session, current_user_id, request_id)
         self.session = session
         self.current_user_id = current_user_id
         self.request_id = request_id
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
         self._llm_client = llm_client
-        self._playbook_agents: Optional[PlaybookAgentRegistry] = None
-        self._tool_registry: Optional[ToolRegistry] = None
-        self._unified_agent: Optional[UnifiedAgent] = None
 
         # Add ChatSessionService for database persistence
         from core_platform.services.chat.chat_session_service import ChatSessionService
@@ -292,46 +298,10 @@ class ChatService(BaseService):
             request_id=request_id
         )
 
-    def _get_llm_client(self) -> LLMClient:
+    def _get_llm_client(self) -> ChatSimpleGateway:
         if self._llm_client is None:
             self._llm_client = _get_default_chat_llm_client()
         return self._llm_client
-
-    def _get_tool_registry(self) -> ToolRegistry:
-        if self._tool_registry is None:
-            self._tool_registry = ToolRegistry(self.session)
-        return self._tool_registry
-
-    def _get_playbook_agents(self) -> PlaybookAgentRegistry:
-        if self._playbook_agents is None:
-            registry = PlaybookAgentRegistry(self._get_tool_registry())
-            registry.register(CapExPlaybookAgent(self._get_tool_registry()))
-            self._playbook_agents = registry
-        return self._playbook_agents
-
-    def _get_unified_agent(self) -> UnifiedAgent:
-        """Get or create UnifiedAgent instance."""
-        if self._unified_agent is None:
-            self._unified_agent = UnifiedAgent(self._get_tool_registry())
-        return self._unified_agent
-
-    def _build_tool_context(
-        self,
-        user_id: UUID,
-        account_id: UUID,
-        workspace_id: Optional[UUID] = None,
-        *,
-        playbook_id: Optional[UUID] = None,
-        locale: Optional[str] = None
-    ) -> ToolContext:
-        return ToolContext(
-            user_id=user_id,
-            account_id=account_id,
-            workspace_id=workspace_id,
-            playbook_id=playbook_id,
-            request_id=self.request_id,
-            locale=locale,
-        )
 
     async def _get_accessible_tools(
         self,
@@ -342,19 +312,8 @@ class ChatService(BaseService):
         playbook_id: Optional[UUID] = None,
         locale: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        try:
-            tool_context = self._build_tool_context(
-                user_id=user_id,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                playbook_id=playbook_id,
-                locale=locale,
-            )
-            registry = self._get_tool_registry()
-            return await registry.list_accessible_tools(tool_context)
-        except Exception as exc:  # pragma: no cover - defensive logging
-            self.logger.error("Failed to build tool catalog", exc_info=True, extra={"error": str(exc)})
-            return []
+        """Handover build: no ai_platform tool registry."""
+        return []
 
     def _format_tool_instructions(self, tools: List[Dict[str, Any]]) -> str:
         if not tools:
@@ -629,30 +588,23 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
 """
 
         try:
-            from ai_platform.llm_gateway.types import LLMRequest
-
-            llm_request = LLMRequest(
+            llm_client = self._get_llm_client()
+            llm_request = LLMExecutorRequest(
+                task_type="conversation",
                 prompt=classification_prompt,
-                model="gpt-3.5-turbo",  # Fast and cheap
-                temperature=0.0,  # Deterministic
-                max_tokens=10,
-                metadata={"intent_classification": True}
+                context={"max_tokens": 24, "temperature": 0.0},
+                cache_enabled=False,
             )
-
-            # Use the LLM gateway router
-            from ai_platform.llm_gateway.router import LLMRouter
-            router = LLMRouter()
-            response = await router.route(llm_request)
-
-            classification = response.content.strip().lower()
+            result = await llm_client.execute(llm_request)
+            if not result.get("success"):
+                return "unclear"
+            classification = (result.get("content") or "").strip().lower()
 
             if "tool_needed" in classification or "tool" in classification:
                 return "tool_needed"
-            elif "conversational" in classification:
+            if "conversational" in classification:
                 return "conversational"
-            else:
-                # Default to unclear if LLM gives unexpected response
-                return "unclear"
+            return "unclear"
 
         except Exception as e:
             self.logger.warning(f"LLM intent classification failed: {e}, defaulting to unclear")
@@ -1116,19 +1068,12 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
 
         # Create streaming LLM request
         from ai_platform.llm_gateway.types import LLMRequest, LLMMessage
-        from ai_platform.llm_gateway.router import RoutingCriteria
 
         llm_client = self._get_llm_client()
 
         # Check if the client has router with streaming support
         if hasattr(llm_client, 'router') and llm_client.router:
             try:
-                criteria = RoutingCriteria(
-                    task_type="conversation",
-                    context_length=len(prompt),
-                    max_latency_ms=30000,
-                )
-
                 llm_request = LLMRequest(
                     messages=[LLMMessage(role="user", content=prompt)],
                     max_tokens=900,
@@ -1137,7 +1082,7 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
                 )
 
                 full_response = ""
-                async for chunk in llm_client.router.stream(criteria, llm_request):
+                async for chunk in llm_client.router.stream(None, llm_request):
                     full_response += chunk
                     yield {
                         "type": "content",
@@ -1361,50 +1306,12 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
     ) -> Dict[str, Any]:
         """Execute a registered tool on behalf of the chat agent."""
 
-        tool_context = self._build_tool_context(
-            user_id=user_id,
-            account_id=account_id,
-            workspace_id=workspace_id,
-            playbook_id=playbook_id,
-            locale=locale,
-        )
-
-        try:
-            result = await self._get_tool_registry().execute(tool_name, payload, tool_context)
-        except ToolExecutionError as exc:
-            self.logger.warning(
-                "Tool execution failed",
-                extra={
-                    "tool": tool_name,
-                    "code": exc.code,
-                    "details": exc.details,
-                    "user_id": str(user_id),
-                    "workspace_id": str(workspace_id) if workspace_id else None,
-                },
-            )
-            return {
-                "success": False,
-                "error": str(exc),
-                "code": exc.code,
-                "details": exc.details,
-            }
-        except Exception as exc:  # pragma: no cover - unexpected failure path
-            self.logger.exception(
-                "Unexpected tool execution error",
-                extra={
-                    "tool": tool_name,
-                    "user_id": str(user_id),
-                    "workspace_id": str(workspace_id) if workspace_id else None,
-                },
-            )
-            return {
-                "success": False,
-                "error": "Unexpected error during tool execution",
-                "code": "UNEXPECTED_TOOL_ERROR",
-                "details": {"error": str(exc)},
-            }
-
-        return {"success": True, "result": result}
+        return {
+            "success": False,
+            "error": "Chat tools are not available in this deployment.",
+            "code": "TOOLS_DISABLED",
+            "details": {"tool": tool_name},
+        }
 
     async def list_accessible_tools(
         self,
@@ -1430,125 +1337,12 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
         context: Dict[str, Any],
         agent,
     ) -> Optional[ChatResponse]:
-        parsed_user = _parse_uuid(context.get("user_id")) or self.current_user_id
-        parsed_account = _parse_uuid(context.get("account_id"))
-        parsed_workspace = _parse_uuid(context.get("workspace_id"))
-
-        if not parsed_user or not parsed_account:
-            return None
-
-        self.logger.debug(
-            "CHAT: Attempting playbook agent intent handling",
-            extra={
-                "user_id": str(parsed_user),
-                "account_id": str(parsed_account),
-                "workspace_id": str(parsed_workspace) if parsed_workspace else None,
-                "playbook_id": context.get("playbook_id"),
-            },
-        )
-
-        # Extract row_context for page/entity disambiguation
-        # agent_type and context contain page information
-        row_context = context.get("row_context") or {}
-        agent_type = context.get("agent_type", "general")
-
-        # Enhance row_context with agent_type and page metadata from context
-        # Frontend passes: context.current_page, context.current_module, agent_type
-        enhanced_row_context = dict(row_context)
-        if agent_type:
-            enhanced_row_context["agent_type"] = agent_type
-        # Extract page info from context (frontend passes current_page, current_module)
-        if context.get("current_page"):
-            enhanced_row_context["current_page"] = context.get("current_page")
-        if context.get("current_module"):
-            enhanced_row_context["current_module"] = context.get("current_module")
-        # Also check for page_type if frontend passes it
-        if context.get("page_type"):
-            enhanced_row_context["page_type"] = context.get("page_type")
-
-        # Handle UnifiedAgent vs PlaybookAgent
-        if isinstance(agent, UnifiedAgent):
-            agent_result = await agent.handle(
-                message,
-                user_id=parsed_user,
-                account_id=parsed_account,
-                workspace_id=parsed_workspace,  # Typically None for account-level
-                locale=context.get("locale"),
-                request_id=self.request_id,
-                row_context=enhanced_row_context,
-            )
-        else:
-            # PlaybookAgent
-            agent_result = await agent.maybe_handle(
-                message,
-                user_id=parsed_user,
-                account_id=parsed_account,
-                workspace_id=parsed_workspace,
-                playbook_id=_parse_uuid(context.get("playbook_id")),
-                locale=context.get("locale"),
-                request_id=self.request_id,
-                row_context=enhanced_row_context,
-            )
-        if agent_result:
-            self.logger.info(
-                "🛠️ CHAT: Playbook agent matched intent and executed a tool",
-                extra={
-                    "user_id": str(parsed_user),
-                    "account_id": str(parsed_account),
-                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
-                    "playbook_id": context.get("playbook_id"),
-                    "auto_tool": agent_result.metadata.get("tools") if agent_result.metadata else None,
-                }
-            )
-        else:
-            self.logger.debug(
-                "CHAT: Playbook agent did not handle the message; continuing",
-                extra={
-                    "user_id": str(parsed_user),
-                    "account_id": str(parsed_account),
-                    "workspace_id": str(parsed_workspace) if parsed_workspace else None,
-                    "playbook_id": context.get("playbook_id"),
-                }
-            )
-        if agent_result:
-            metadata = agent_result.metadata or {}
-
-            return ChatResponse(
-                message=agent_result.message,
-                metadata=metadata,
-                dynamic_components=agent_result.dynamic_components or [],
-            )
+        """Handover build: no playbook agents or tool auto-execution."""
         return None
 
     def _resolve_agent(self, context: Dict[str, Any]):
-        """
-        Resolve the appropriate agent based on playbook_id.
-
-        Playbooks are at the account level and define which agent handles queries.
-
-        Returns:
-            UnifiedAgent for account-level queries (no playbook_id)
-            PlaybookAgent for playbook-scoped queries (playbook_id set)
-        """
-        workspace_id = _parse_uuid(context.get("workspace_id"))
-        playbook_id = context.get("playbook_id")
-
-        # If no workspace and no playbook, use UnifiedAgent (account-level)
-        if workspace_id is None and not playbook_id:
-            return self._get_unified_agent()
-
-        # Use playbook_id to determine the agent
-        # playbook_id can be: "capex", "platform", or a UUID string
-        agent_registry = self._get_playbook_agents()
-
-        if playbook_id:
-            # Normalize playbook_id - it could be a string identifier or UUID
-            if isinstance(playbook_id, str) and playbook_id.lower() in ("capex", "platform"):
-                return agent_registry.get(playbook_id.lower())
-
-        # Default to CapEx for workspaces without explicit playbook
-        # (This platform is CapEx-focused, so this is the sensible default)
-        return agent_registry.get("capex")
+        """Single lightweight chat agent (no playbook registry)."""
+        return _SIMPLE_CHAT_AGENT
 
     def _resolve_playbook_agent(self, context: Dict[str, Any]):
         """
@@ -1604,12 +1398,8 @@ Respond with ONLY the classification label: "conversational" or "tool_needed"
             base_prompt = [
                 "You're a helpful assistant for the CapEx management system.",
                 "",
-                "IMPORTANT - When to use tools:",
-                "- User asks for specific data (budgets, projects, approvals) -> USE TOOLS",
-                "- User asks 'show me...', 'list...', 'what is the...' about data -> USE TOOLS",
-                "- User asks for reports, breakdowns, summaries -> USE TOOLS",
-                "",
-                "Don't say you can't access data - you have tools! Use them.",
+                "This chat deployment does not connect to live database tools; give clear guidance and "
+                "point users to the product UI for current records, approvals, and reports.",
             ]
             # Add agent-specific prompt if available
             if hasattr(agent, "get_system_prompt"):
@@ -1857,48 +1647,20 @@ Current Page: {context.get('current_page', 'Unknown')}"""
     ) -> None:
         """Log chat interaction for audit and analytics"""
 
+        # Handover: no persistent chat_messages / server-side history (stateless turns).
         try:
-            # Save to database via ChatSessionService for long-term persistence
-            if session_id:
-                from core_platform.entities.chat.chat_message import MessageRole
-
-                # Save user message
-                await self.chat_session_service.add_message(
-                    session_id=session_id,
-                    role=MessageRole.USER,
-                    content=message
-                )
-
-                # Save assistant response
-                await self.chat_session_service.add_message(
-                    session_id=session_id,
-                    role=MessageRole.ASSISTANT,
-                    content=response
-                )
-
-                self.logger.info(
-                    "Chat interaction logged to database",
-                    extra={
-                        "user_id": str(user_id),
-                        "workspace_id": str(workspace_id),
-                        "session_id": str(session_id),
-                        "message_length": len(message),
-                        "response_length": len(response)
-                    }
-                )
-            else:
-                self.logger.info(
-                    "Chat interaction logged (no session_id)",
-                    extra={
-                        "user_id": str(user_id),
-                        "workspace_id": str(workspace_id),
-                        "message_length": len(message),
-                        "response_length": len(response)
-                    }
-                )
+            self.logger.debug(
+                "Chat interaction (no DB message persistence)",
+                extra={
+                    "user_id": str(user_id),
+                    "workspace_id": str(workspace_id) if workspace_id else None,
+                    "session_id": str(session_id) if session_id else None,
+                    "message_length": len(message),
+                    "response_length": len(response),
+                },
+            )
         except Exception as e:
-            self.logger.error(f"Failed to log interaction to database: {e}", exc_info=True)
-            # Don't fail the chat if logging fails
+            self.logger.error(f"Failed to log interaction: {e}", exc_info=True)
 
     # ============= Clean Architecture Methods =============
 
@@ -2241,9 +2003,9 @@ Current Page: {context.get('current_page', 'Unknown')}"""
             )
 
     async def _get_chat_history(self, conversation_id: str) -> List[Dict[str, str]]:
-        """Get chat history for a conversation using Redis context service"""
+        """Get chat history for a conversation using in-memory context service"""
         try:
-            from core_platform.services.redis import LLMContextService
+            from core_platform.services.llm_context import LLMContextService
 
             context_service = LLMContextService()
             await context_service.initialize()
@@ -2264,7 +2026,7 @@ Current Page: {context.get('current_page', 'Unknown')}"""
                     chat_history.append({"role": "ai", "content": msg.content})
 
             await context_service.close()
-            self.logger.info(f"💾 CHAT: Retrieved {len(chat_history)} messages from Redis for {conversation_id}")
+            self.logger.info(f"💾 CHAT: Retrieved {len(chat_history)} messages from context store for {conversation_id}")
             return chat_history
 
         except Exception as e:
@@ -2272,9 +2034,9 @@ Current Page: {context.get('current_page', 'Unknown')}"""
             return []
 
     async def _save_chat_interaction(self, conversation_id: str, user_message: str, assistant_response: str):
-        """Save chat interaction to Redis for conversation continuity"""
+        """Save chat interaction for conversation continuity"""
         try:
-            from core_platform.services.redis import LLMContextService
+            from core_platform.services.llm_context import LLMContextService
 
             context_service = LLMContextService()
             await context_service.initialize()
@@ -2290,85 +2052,12 @@ Current Page: {context.get('current_page', 'Unknown')}"""
             await context_service.close()
 
             if success:
-                self.logger.info(f"💾 CHAT: Saved interaction to Redis for {conversation_id}")
+                self.logger.info(f"💾 CHAT: Saved interaction to context store for {conversation_id}")
             else:
-                self.logger.error(f"❌ CHAT: Failed to save interaction to Redis for {conversation_id}")
+                self.logger.error(f"❌ CHAT: Failed to save interaction to context store for {conversation_id}")
 
         except Exception as e:
             self.logger.error(f"Error saving chat interaction for {conversation_id}: {e}")
-
-
-def _auto_execute_tool_from_intent(message: str, context: Dict[str, Any]) -> Optional[ChatResponse]:
-    """
-    Attempts to automatically execute a tool based on the user's message intent.
-    This is a simplified example; in a real system, you'd use a more sophisticated
-    intent recognition model and tool registry metadata.
-    """
-    tool_registry = ToolRegistry(context["session"]) # Assuming session is available in context
-
-    # Example: If the message contains "pending approval", try to list proposals
-    if _contains_pending_phrase(message):
-        try:
-            tool_context = ToolContext(
-                user_id=context["user_id"],
-                account_id=context["account_id"],
-                workspace_id=context["workspace_id"],
-                playbook_id=context.get("playbook_id"),
-                request_id=context["request_id"],
-                locale=context.get("locale"),
-            )
-            result = tool_registry.execute("list_proposals", {"status": "pending_approval"}, tool_context)
-            if result.get("success") and result.get("result"):
-                proposals = result["result"].get("items", [])
-                if proposals:
-                    summary_lines = [
-                        "Here are the pending proposals I found:",
-                        ""
-                    ]
-                    for proposal in proposals[:10]:
-                        summary_lines.append(
-                            f"• {proposal.get('proposal_no', 'N/A')} – {proposal.get('name', 'Unnamed')}"
-                        )
-                    return ChatResponse(
-                        message="\n".join(summary_lines),
-                        metadata={
-                            "tool": "list_proposals",
-                            "auto_generated": True,
-                        },
-                    )
-        except ToolExecutionError as exc:
-            self.logger.warning(
-                "Tool execution failed during auto-intent",
-                extra={
-                    "tool": "list_proposals",
-                    "code": exc.code,
-                    "details": exc.details,
-                    "user_id": str(context.get("user_id")),
-                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
-                },
-            )
-        except Exception as exc:  # pragma: no cover - unexpected failure path
-            self.logger.exception(
-                "Unexpected error during auto-intent tool execution",
-                extra={
-                    "tool": "list_proposals",
-                    "user_id": str(context.get("user_id")),
-                    "workspace_id": str(context.get("workspace_id")) if context.get("workspace_id") else None,
-                },
-            )
-
-    return None
-
-
-def _contains_pending_phrase(text: str) -> bool:
-    lower_text = text.lower()
-    return any(phrase in lower_text for phrase in [
-        "pending proposal",
-        "pending approval",
-        "pending proposals",
-        "waiting for approval",
-        "on hold proposals",
-    ])
 
 
 def _parse_uuid(value: Optional[str]) -> Optional[UUID]:

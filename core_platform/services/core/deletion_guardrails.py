@@ -386,6 +386,6 @@ class DeletionGuardrailsService:
 
         # Store token in cache or database for validation
         # For now, we'll return the token directly
-        # In production, store this in Redis or similar
+        # In production, store this in a durable cache or database
 
         return token_data["token"]

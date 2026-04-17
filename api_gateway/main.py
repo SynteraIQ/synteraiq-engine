@@ -68,22 +68,17 @@ logging.getLogger("anyio").setLevel(logging.WARNING)
 logging.getLogger("uvicorn.error").setLevel(logging.INFO)
 
 # Routers
-from api_gateway.routers.core.account import router as account_router
 from api_gateway.routers.core.auth import router as auth_router
-from api_gateway.routers.core.otp import router as otp_router
-from api_gateway.routers.core.magic_link import router as magic_link_router
-from api_gateway.routers.core.workspace import router as workspace_router
+from api_gateway.routers.core.account import router as account_router
 from api_gateway.routers.core.user import router as user_router
 from api_gateway.routers.core.role import router as role_router
 from api_gateway.routers.core.permission import router as permission_router
 from api_gateway.routers.core.user_role import router as user_role_router
 from api_gateway.routers.core.department import router as department_router
 from api_gateway.routers.core.department_membership import router as department_membership_router
-from api_gateway.routers.core.workspace_membership import router as workspace_membership_router
 from api_gateway.routers.core.account_membership import router as account_membership_router
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
-from api_gateway.routers.core.notifications import router as notifications_router
 from api_gateway.routers.core.playbook import router as playbook_router
 from api_gateway.routers.core.business_role import router as business_role_router, role_map_router
 # from api_gateway.routers.core.notification_test import router as notification_test_router
@@ -96,28 +91,17 @@ from api_gateway.routers.finance.capex import (
     approval_router,
     attachment_router,
     # dashboard_router,  # REMOVED - analytics should be on frontend
-    capex_budget_router
 )
-from api_gateway.routers.finance.capex.cross_utilization import router as cross_utilization_router
 from api_gateway.routers.finance.capex.approval_matrix import router as approval_matrix_router
 
-# KnowledgeIQ routers
-from api_gateway.routers.knowledge import knowledge_router
-from api_gateway.routers.engineering import router as engineering_router
-
+#
 # Workflow routers
 from api_gateway.routers.workflow.execution import router as workflow_execution_router
-from api_gateway.routers.workflow.definition import router as workflow_definition_router
-from api_gateway.routers.workflow.react_flow import router as react_flow_router
-from api_gateway.routers.workflow.builder import router as workflow_builder_router
-# from api_gateway.routers.workflow.approvals import router as workflow_approvals_router  # REMOVED - redundant
-from api_gateway.routers.workflow.signals import router as workflow_signals_router
 
 # Other routers
-from api_gateway.routers.chat import router as chat_router
+# Chat router not mounted in handover-waisl (no /api/v1/chat/* — see api_gateway/routers/chat.py if re-enabled).
+# from api_gateway.routers.chat import router as chat_router
 from api_gateway.routers.health import router as health_router
-from api_gateway.routers.public.chat import router as public_chat_router
-from api_gateway.routers.public.assistant_chat import router as assistant_chat_router
 
 # Settings removed - reading directly from environment
 
@@ -260,13 +244,12 @@ async def lifespan(app: FastAPI):
     # Run database migrations on startup
     await run_migrations()
 
-    # Pre-warm expensive services (Pinecone, Embedder)
     try:
-        from core_platform.services.iq_framework.core.ask_iq import initialize_ask_iq_services
-        initialize_ask_iq_services()
+        from core_platform.services.playbook_service import ensure_capex_playbooks_on_startup
+
+        await ensure_capex_playbooks_on_startup()
     except Exception as e:
-        logger.warning(f"⚠️  Failed to pre-warm AskIQ services: {e}")
-        # Don't fail startup, services will lazy-initialize on first use
+        logger.warning("CapEx playbook startup seed skipped: %s", e, exc_info=True)
 
     # Mail API: warn when transactional email cannot send (notifications, OTP, etc.)
     try:
@@ -612,20 +595,15 @@ API_V1_STR = os.getenv("API_V1_STR", "/api/v1")
 
 app.include_router(health_router,     prefix=API_V1_STR)
 app.include_router(auth_router,       prefix=API_V1_STR)
-app.include_router(otp_router,        prefix=f"{API_V1_STR}/core")
-app.include_router(magic_link_router, prefix=f"{API_V1_STR}/core")
 app.include_router(account_router,    prefix=f"{API_V1_STR}/core")
-app.include_router(workspace_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(user_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(role_router,       prefix=f"{API_V1_STR}/core")
 app.include_router(permission_router, prefix=f"{API_V1_STR}/core")
 app.include_router(user_role_router,  prefix=f"{API_V1_STR}/core")
 app.include_router(department_router, prefix=f"{API_V1_STR}/core")
 app.include_router(department_membership_router, prefix=f"{API_V1_STR}/core")
-app.include_router(workspace_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(account_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
-app.include_router(notifications_router, prefix=f"{API_V1_STR}/core")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
 app.include_router(playbook_router,   prefix=f"{API_V1_STR}")
 app.include_router(business_role_router, prefix=f"{API_V1_STR}/core")
@@ -638,34 +616,19 @@ app.include_router(autofill_router,   prefix=API_V1_STR, tags=["Autofill"])  # /
 app.include_router(approval_router,   prefix=API_V1_STR, tags=["Approvals"])  # /playbooks/{playbook_slug}/approvals
 app.include_router(attachment_router, prefix=API_V1_STR, tags=["Attachments"])  # /playbooks/{playbook_slug}/attachments
 # app.include_router(dashboard_router,  prefix=API_V1_STR, tags=["Dashboard"])  # REMOVED - analytics on frontend
-app.include_router(capex_budget_router, prefix=API_V1_STR, tags=["CapEx Budget"])  # /playbooks/{playbook_slug}/budget
-app.include_router(cross_utilization_router, prefix=API_V1_STR, tags=["Cross-Utilization"])  # /playbooks/{playbook_slug}/cross-utilization
+# capex_budget_router removed — no api_gateway.routers.finance.capex.budget module in tree
 app.include_router(approval_matrix_router, prefix=API_V1_STR, tags=["Approval Matrices"])  # /playbooks/{playbook_slug}/approval-matrices
 
-# KnowledgeIQ routers
-app.include_router(knowledge_router,  prefix=API_V1_STR, tags=["KnowledgeIQ"])
-app.include_router(engineering_router, prefix=f"{API_V1_STR}", tags=["Engineering"])
 
 # Workflow routers
 app.include_router(workflow_execution_router,  prefix=API_V1_STR, tags=["Workflow Execution"])
-app.include_router(workflow_definition_router, prefix=API_V1_STR, tags=["Workflow Definition"])
-app.include_router(react_flow_router,          prefix=API_V1_STR, tags=["React Flow Builder"])
-app.include_router(workflow_builder_router,    prefix=API_V1_STR, tags=["Workflow Builder"])
-# app.include_router(workflow_approvals_router,  prefix=API_V1_STR, tags=["Workflow Approvals"])  # REMOVED
-app.include_router(workflow_signals_router,    prefix=API_V1_STR, tags=["Workflow Signals"])
 
-# Connect IQ routers
-from api_gateway.routers.connect import integrations_router, microsoft_router
-app.include_router(integrations_router, prefix=API_V1_STR, tags=["Connect IQ"])
-app.include_router(microsoft_router, prefix=API_V1_STR, tags=["Connect IQ - Microsoft 365"])
 
 # Other routers
 # Analytics router removed - will implement insights properly later
-app.include_router(chat_router,       prefix=API_V1_STR, tags=["Chat"])
+# Handover-waisl: chat API not mounted (no assistant, sessions, or message endpoints).
+# app.include_router(chat_router, prefix=API_V1_STR, tags=["Chat"])
 
-# Public routers (no authentication required, rate-limited)
-app.include_router(public_chat_router, prefix=f"{API_V1_STR}/public", tags=["Public Chat"])
-app.include_router(assistant_chat_router, prefix=f"{API_V1_STR}", tags=["Assistant Chat"])
 
 
 # ----------------------------------------------------------------------------

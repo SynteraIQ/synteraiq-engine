@@ -91,33 +91,14 @@ class HealthChecker:
         
         return check_result
     
-    async def check_redis(self, redis_url: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Check Redis connectivity (if configured).
-        
-        Args:
-            redis_url: Redis connection URL
-            
-        Returns:
-            Health check result for Redis
-        """
-        check_result = {
-            "name": "redis",
-            "status": HealthStatus.UNHEALTHY,
+    async def check_external_cache(self) -> Dict[str, Any]:
+        """No external cache service is configured in this distribution."""
+        return {
+            "name": "external_cache",
+            "status": HealthStatus.HEALTHY,
             "response_time": None,
-            "details": {}
+            "details": {"used": False},
         }
-        
-        if not redis_url:
-            check_result["status"] = HealthStatus.HEALTHY
-            check_result["details"] = {"configured": False}
-            return check_result
-        
-        # Redis check would go here if configured
-        check_result["status"] = HealthStatus.HEALTHY
-        check_result["details"] = {"configured": False, "skipped": True}
-        
-        return check_result
     
     async def check_external_api(
         self, 
@@ -242,14 +223,14 @@ class HealthChecker:
         
         # Run checks concurrently where possible
         db_check = await self.check_database() if self.session else None
-        redis_check = await self.check_redis()
+        cache_check = await self.check_external_cache()
         system_check = self.check_system_resources()
         app_info = self.get_application_info()
         
         # Collect results
         if db_check:
             checks.append(db_check)
-        checks.append(redis_check)
+        checks.append(cache_check)
         checks.append(system_check)
         checks.append(app_info)
         

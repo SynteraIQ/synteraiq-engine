@@ -273,31 +273,29 @@ class BaseDisplayMapper:
             return dt_local.strftime("%Y-%m-%d")
 
     @staticmethod
-    def get_fiscal_year_display(fiscal_year: Optional[str]) -> str:
+    def get_fiscal_year_display(fiscal_year: Optional[Any]) -> str:
         """
-        Format fiscal year for display.
+        Format fiscal year for display (Indian FY **ending year** convention).
 
-        Args:
-            fiscal_year: Fiscal year string or number
-
-        Returns:
-            Display format like "FY 2024-25"
+        Matches ``core_platform.utils.fiscal_year.get_fiscal_year_display`` (e.g. 2026 → "FY 25-26").
         """
-        if not fiscal_year:
+        from core_platform.utils.fiscal_year import get_fiscal_year_display as fy_display
+
+        if fiscal_year is None or fiscal_year == "":
             return "FY ----"
 
-        # Handle both integer and string inputs
         try:
             if isinstance(fiscal_year, str):
-                # Try to extract year from string like "2024" or "FY2024"
-                year_str = fiscal_year.replace("FY", "").strip()
-                year = int(year_str)
+                raw = fiscal_year.replace("FY", "").replace("fy", "").strip()
+                # Range "2025-2026" / "2025-2026" from UI → use ending calendar year (last segment)
+                if "-" in raw:
+                    parts = [p.strip() for p in raw.split("-") if p.strip().isdigit()]
+                    year = int(parts[-1]) if parts else int(raw.split("-")[0])
+                else:
+                    year = int(raw)
             else:
                 year = int(fiscal_year)
-
-            next_year = (year + 1) % 100  # Get last 2 digits of next year
-            return f"FY {year}-{next_year:02d}"
-
+            return fy_display(year)
         except (ValueError, TypeError):
             return f"FY {fiscal_year}"
 

@@ -36,7 +36,9 @@ class ApprovalConditions(TypedDict, total=False):
     Only fields present are checked - flexible matching.
 
     Common fields:
-    - amount_min, amount_max: Amount range matching (in account's default currency unit, NOT absolute rupees)
+    - amount_min, amount_max: Amount range matching (whole numbers in account's default currency unit, NOT absolute rupees).
+      Matching uses amount_min inclusive and amount_max exclusive, so adjacent bands can use the same integer at the boundary
+      (e.g. [0, 10) then [10, 20): a proposal amount of 10 matches only the second band).
     - is_budgeted: Budgeted vs unbudgeted proposals
     - category: Proposal category filter
     - department_id: Department filter
@@ -51,9 +53,9 @@ class ApprovalConditions(TypedDict, total=False):
     - 10 Lacs = 10.0 (NOT 1000000)
     - 1 Crore = 100.0 Lacs (NOT 10000000)
     """
-    # Amount Matching (in account's currency unit)
-    amount_min: float  # Minimum amount threshold in account currency unit
-    amount_max: Optional[float]  # Maximum amount in account currency unit (null = unlimited)
+    # Amount Matching (whole units in account's currency unit; amount_max exclusive when matching)
+    amount_min: float  # Minimum amount threshold (inclusive)
+    amount_max: Optional[float]  # Upper bound (exclusive); omit or null = unlimited
 
     # Proposal Filters
     category: Literal["budgeted", "unbudgeted"]  # Proposal category filter

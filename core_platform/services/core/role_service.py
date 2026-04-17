@@ -35,6 +35,7 @@ from core_platform.services.error_codes import (
     get_error_message,
     determine_severity
 )
+from core_platform.constants import CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS
 
 logger = get_logger(__name__)
 
@@ -1517,6 +1518,8 @@ class RoleService(BaseService):
                         continue
                     perm = rp.permission
                     if perm.key == "system.admin":
+                        if permission_key in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS:
+                            continue
                         logger.info(f"User {user_id} has permission '{permission_key}' via system admin in role '{role.name}'")
                         return True, role_names, f"Permission granted via system admin in role: {role.name}"
 

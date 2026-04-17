@@ -174,6 +174,21 @@ class EntityConfigRegistry:
 _global_registry: Optional[EntityConfigRegistry] = None
 
 
+def _normalize_entity_type_key(entity_type: str) -> str:
+    """Lowercase alphanumerics only so e.g. CapExProposal and capex_proposal match."""
+    return "".join(c for c in (entity_type or "").lower() if c.isalnum())
+
+
+def entity_type_uses_temporal_workflow(entity_type: str) -> bool:
+    """
+    True only for CapEx proposal workflow runs.
+
+    DefinitionExecutorWorkflow, worker activities, and step signals are scoped to
+    CapEx in this codebase. Other entity types must not start or signal Temporal.
+    """
+    return _normalize_entity_type_key(entity_type) == "capexproposal"
+
+
 def get_entity_config_registry() -> EntityConfigRegistry:
     """
     Get global entity configuration registry singleton.

@@ -13,7 +13,7 @@ MIGRATION PATH:
 - New: @audit_event(event_type="user.created", entity_type="user", ...)
 
 The new event-sourcing audit system provides:
-- Dual storage (PostgreSQL + Redis Streams)
+- PostgreSQL audit storage
 - Real-time event distribution
 - Better queryability
 - Comprehensive documentation

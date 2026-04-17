@@ -110,16 +110,6 @@ class Settings(BaseSettings):
     # Frontend
     FRONTEND_URL: str = "http://localhost:3000"
 
-    # Redis Configuration
-    REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
-    REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
-    REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
-    REDIS_DB: int = int(os.getenv("REDIS_DB", "0"))
-    REDIS_PASSWORD: Optional[str] = os.getenv("REDIS_PASSWORD")
-    REDIS_MAX_CONNECTIONS: int = int(os.getenv("REDIS_MAX_CONNECTIONS", "20"))
-    REDIS_SOCKET_TIMEOUT: int = int(os.getenv("REDIS_SOCKET_TIMEOUT", "5"))
-    REDIS_SOCKET_CONNECT_TIMEOUT: int = int(os.getenv("REDIS_SOCKET_CONNECT_TIMEOUT", "5"))
-    
     # Cache Configuration
     CACHE_DEFAULT_TTL: int = int(os.getenv("CACHE_DEFAULT_TTL", "3600"))  # 1 hour
     CACHE_SESSION_TTL: int = int(os.getenv("CACHE_SESSION_TTL", "86400"))  # 24 hours
@@ -132,12 +122,6 @@ class Settings(BaseSettings):
     CHAT_CACHE_NAMESPACE: str = os.getenv("CHAT_CACHE_NAMESPACE", "chat")
     CHAT_CACHE_TOOL_TTL: int = int(os.getenv("CHAT_CACHE_TOOL_TTL", "300"))  # 5 minutes
     CHAT_CACHE_LLM_TTL: int = int(os.getenv("CHAT_CACHE_LLM_TTL", "0"))  # disabled by default
-
-    # Azure SSO Configuration
-    AZURE_TENANT_ID: Optional[str] = os.getenv("AZURE_TENANT_ID")
-    AZURE_CLIENT_ID: Optional[str] = os.getenv("AZURE_CLIENT_ID")
-    AZURE_CLIENT_SECRET: Optional[str] = os.getenv("AZURE_CLIENT_SECRET")
-    AZURE_SSO_ENABLED: bool = os.getenv("AZURE_SSO_ENABLED", "false").lower() == "true"
 
     # LDAP Authentication (corporate directory bind)
     LDAP_AUTH_ENABLED: bool = os.getenv("LDAP_AUTH_ENABLED", "true").lower() == "true"
@@ -172,17 +156,10 @@ class Settings(BaseSettings):
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
     
-    # Microsoft OAuth for Authentication (uses same Azure credentials as SSO)
-    # For authentication, we use the same callback as Azure SSO
-    MICROSOFT_CLIENT_ID: Optional[str] = os.getenv("MICROSOFT_CLIENT_ID", os.getenv("AZURE_CLIENT_ID"))
-    MICROSOFT_CLIENT_SECRET: Optional[str] = os.getenv("MICROSOFT_CLIENT_SECRET", os.getenv("AZURE_CLIENT_SECRET"))
-    MICROSOFT_TENANT_ID: Optional[str] = os.getenv("MICROSOFT_TENANT_ID", os.getenv("AZURE_TENANT_ID"))
-    MICROSOFT_REDIRECT_URI: str = os.getenv("MICROSOFT_REDIRECT_URI", "http://localhost:8000/api/v1/auth/azure/callback")  # Same as Azure SSO for authentication
-    
     # Token encryption for Connect IQ (use Fernet key)
     INTEGRATION_TOKEN_ENCRYPTION_KEY: str = os.getenv("INTEGRATION_TOKEN_ENCRYPTION_KEY", "")
     
-    # Redis token cache TTL for integrations
+    # Integration access token TTL (seconds)
     INTEGRATION_ACCESS_TOKEN_TTL: int = int(os.getenv("INTEGRATION_ACCESS_TOKEN_TTL", "3300"))  # 55 minutes
     
     # Azure Email Integration (via Microsoft Graph)

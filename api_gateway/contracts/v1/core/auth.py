@@ -3,7 +3,7 @@ Authentication MVP contracts - Phase 1 only.
 """
 
 from __future__ import annotations
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
@@ -181,53 +181,3 @@ class UserInfoResponse(BaseResponse):
     default_workspace_id: Optional[str] = None  # User's default workspace
     roles: List[str] = []
     permissions: List[str] = []
-
-
-# Azure SSO Models
-class AzureUserInfo(BaseModel):
-    """Azure user information from frontend."""
-    id: str = Field(..., description="Azure user ID (oid)")
-    email: str = Field(..., description="User email address")
-    name: str = Field(..., description="User display name")
-    tenantId: str = Field(..., description="Azure tenant ID")
-
-    @field_validator('email')
-    @classmethod
-    def validate_email(cls, v: str) -> str:
-        """Validate email format."""
-        email_regex = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-        if not re.match(email_regex, v):
-            raise ValueError('Invalid email format')
-        return v.lower()
-
-
-class AzureCallbackRequest(BaseRequest):
-    """Azure SSO callback request."""
-    azure_token: str = Field(..., description="JWT token from Azure AD")
-    user_info: AzureUserInfo = Field(..., description="User information from Azure")
-
-    @field_validator('azure_token')
-    @classmethod
-    def validate_token(cls, v: str) -> str:
-        """Basic token format validation."""
-        if not v or not v.startswith('eyJ'):
-            raise ValueError('Invalid JWT token format')
-        return v
-
-
-class AzureCallbackResponse(BaseResponse):
-    """Azure SSO callback response."""
-    user_exists: bool
-    
-    # Fields for existing users (when user_exists=True)
-    access_token: Optional[str] = None
-    refresh_token: Optional[str] = None
-    token_type: str = "bearer"
-    user: Optional[UserInfo] = None
-    account: Optional[AccountInfo] = None
-    workspace: Optional[WorkspaceInfo] = None
-    
-    # Fields for new users (when user_exists=False)
-    registration_required: Optional[bool] = None
-    user_details: Optional[Dict[str, Any]] = None
-    azure_verified: Optional[bool] = None

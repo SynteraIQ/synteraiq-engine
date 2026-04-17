@@ -96,7 +96,7 @@ class DepartmentUpdateRequest(BaseModel):
 class DepartmentFilters(BaseModel):
     """Request model for filtering departments"""
     page: int = Field(1, ge=1, description="Page number (1-based)")
-    page_size: int = Field(20, ge=1, le=100, description="Items per page")
+    page_size: int = Field(20, ge=1, le=500, description="Items per page")
     search: Optional[str] = Field(None, description="Search term for name, code, or description")
     is_active: Optional[bool] = Field(None, description="Filter by active status")
     parent_id: Optional[UUID] = Field(None, description="Filter by parent department")

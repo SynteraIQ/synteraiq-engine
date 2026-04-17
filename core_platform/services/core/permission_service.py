@@ -25,6 +25,7 @@ from core_platform.services.error_codes import (
     get_error_message,
     determine_severity
 )
+from core_platform.constants import CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS
 
 logger = get_logger(__name__)
 
@@ -379,10 +380,18 @@ class PermissionService(BaseService):
             if perm.endswith('.admin'):
                 resource = perm[:-6]  # Remove ".admin"
                 if requested.startswith(resource + '.'):
+                    # Broad capex.admin must not imply drafting/submitting proposals
+                    if (
+                        perm == "capex.admin"
+                        and requested in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS
+                    ):
+                        continue
                     return True
 
-        # Global admin check
+        # Global admin check (never implies CapEx proposal create/submit — use explicit grants)
         if 'system.admin' in available or '*.admin' in available:
+            if requested in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS:
+                return False
             return True
 
         return False

@@ -12,7 +12,7 @@ from typing import Optional, List, Dict, Any
 from datetime import datetime
 from uuid import UUID
 import re
-from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
+from pydantic import BaseModel, Field, field_validator, ConfigDict
 
 from ..base import BaseRequest, BaseResponse
 from api_gateway.contracts.v1.common.settings import AccountSettings
@@ -278,12 +278,7 @@ class AccountSignupResponse(BaseModel):
 class SignupRequest(BaseRequest):
     # User details (required)
     email: str = Field(..., description="Admin email", examples=["user@company.com"])
-    password: Optional[str] = Field(None, min_length=8, description="Password (minimum 8 characters, not required for Azure SSO users)", examples=["MyPassword123"])
-    
-    # Azure SSO fields (optional)
-    azure_token: Optional[str] = Field(None, description="Azure JWT token for SSO users")
-    azure_id: Optional[str] = Field(None, description="Azure user ID (oid)")
-    tenant_id: Optional[str] = Field(None, description="Azure tenant ID")
+    password: str = Field(..., min_length=8, description="Password (minimum 8 characters)", examples=["MyPassword123"])
     first_name: Optional[str] = Field(None, description="First name", examples=["John"])
     last_name: Optional[str] = Field(None, description="Last name", examples=["Doe"])
 
@@ -340,22 +335,11 @@ class SignupRequest(BaseRequest):
 
     @field_validator('password')
     @classmethod
-    def validate_password_strength(cls, v: Optional[str]) -> Optional[str]:
-        """Validate password strength if provided."""
-        if v is not None and len(v) < 8:
+    def validate_password_strength(cls, v: str) -> str:
+        """Validate password strength."""
+        if len(v) < 8:
             raise ValueError("Password must be at least 8 characters long")
         return v
-
-    @model_validator(mode='after')
-    def validate_password_or_azure(self) -> 'SignupRequest':
-        """Validate that either password or Azure SSO fields are provided."""
-        if self.password is None:
-            # If no password, all Azure SSO fields must be provided
-            if not self.azure_token or not self.azure_id or not self.tenant_id:
-                raise ValueError(
-                    'Either password or all Azure SSO fields (azure_token, azure_id, tenant_id) must be provided'
-                )
-        return self
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -369,19 +353,6 @@ class SignupRequest(BaseRequest):
                         "first_name": "John",
                         "last_name": "Doe",
                         "company_name": "Acme Corp"
-                    }
-                },
-                {
-                    "title": "Azure SSO Signup",
-                    "description": "Registration with Azure SSO",
-                    "value": {
-                        "email": "john@beezops.ai",
-                        "first_name": "Joe",
-                        "last_name": "C",
-                        "company_name": "BeezOps AI",
-                        "azure_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiIs...",
-                        "azure_id": "df5b6673-ce72-4c27-bcfb-11454a5b5628",
-                        "tenant_id": "4560f567-bd87-4ab4-9122-16a16b37f210"
                     }
                 }
             ]

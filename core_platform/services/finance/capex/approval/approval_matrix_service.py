@@ -5,7 +5,7 @@ Simplified service for managing approval matrices with JSON levels.
 """
 
 import logging
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 
 from core_platform.entities.finance.capex.approval_matrix import ApprovalMatrix
@@ -15,6 +15,63 @@ from core_platform.services.interfaces.service_protocols import ServiceResult, S
 from core_platform.services.audit.decorators import audit_event
 
 logger = logging.getLogger(__name__)
+
+
+def _coerce_whole_amount_bound(field: str, value: Any) -> Tuple[int, Optional[str]]:
+    """Parse amount_min / amount_max as a non-negative integer (strict: reject fractional JSON numbers)."""
+    if isinstance(value, bool):
+        return 0, f"'{field}' must be a number, not a boolean"
+    if isinstance(value, int):
+        if value < 0:
+            return 0, f"'{field}' must be a non-negative whole number"
+        return value, None
+    if isinstance(value, float):
+        if not value.is_integer():
+            return 0, f"'{field}' must be a whole number in account currency units (no decimals)"
+        iv = int(value)
+        if iv < 0:
+            return 0, f"'{field}' must be a non-negative whole number"
+        return iv, None
+    try:
+        fv = float(value)
+    except (TypeError, ValueError):
+        return 0, f"'{field}' must be a number"
+    if not fv.is_integer():
+        return 0, f"'{field}' must be a whole number in account currency units (no decimals)"
+    iv = int(fv)
+    if iv < 0:
+        return 0, f"'{field}' must be a non-negative whole number"
+    return iv, None
+
+
+def _normalize_conditions_amount_bounds(conditions: Dict[str, Any]) -> Tuple[Dict[str, Any], Optional[str]]:
+    """
+    Return a shallow copy of conditions with amount_min / amount_max coerced to int.
+
+    amount_max, when present and not None, must be strictly greater than amount_min
+    (repository matching uses an exclusive upper bound).
+    """
+    out = dict(conditions)
+    if "amount_min" not in out:
+        return out, "Conditions must include 'amount_min'"
+
+    min_v, err = _coerce_whole_amount_bound("amount_min", out["amount_min"])
+    if err:
+        return out, err
+    out["amount_min"] = min_v
+
+    if "amount_max" in out and out["amount_max"] is not None:
+        max_v, err = _coerce_whole_amount_bound("amount_max", out["amount_max"])
+        if err:
+            return out, err
+        if max_v <= min_v:
+            return out, (
+                "amount_max must be greater than amount_min "
+                "(matching treats amount_max as exclusive, so adjacent bands can share an integer boundary)"
+            )
+        out["amount_max"] = max_v
+
+    return out, None
 
 
 class ApprovalMatrixService:
@@ -143,6 +200,10 @@ class ApprovalMatrixService:
             if "amount_min" not in conditions:
                 return ServiceResult.error_result(message="Conditions must include 'amount_min'")
 
+            conditions, bounds_err = _normalize_conditions_amount_bounds(conditions)
+            if bounds_err:
+                return ServiceResult.error_result(message=bounds_err)
+
             # Validate approval levels
             if not approval_levels or len(approval_levels) == 0:
                 return ServiceResult.error_result(message="At least one approval level required")
@@ -261,6 +322,13 @@ class ApprovalMatrixService:
                     matrix.account_id,
                     update_data['approval_levels']
                 )
+
+            if "conditions" in update_data and update_data["conditions"] is not None:
+                merged = {**(matrix.conditions or {}), **update_data["conditions"]}
+                merged, bounds_err = _normalize_conditions_amount_bounds(merged)
+                if bounds_err:
+                    return ServiceResult.error_result(message=bounds_err)
+                update_data["conditions"] = merged
 
             # Update fields
             for field, value in update_data.items():

@@ -15,7 +15,7 @@ Usage:
 The decorator automatically:
 - Emits audit event after successful method execution
 - Extracts entity_id, payload, and context from method execution
-- Publishes to both PostgreSQL and Redis Streams
+- Persists audit events to PostgreSQL (via EventStoreService)
 - Handles errors gracefully (never fails business logic)
 """
 
@@ -25,7 +25,6 @@ from typing import Callable, Optional, Dict, Any, Union
 from uuid import UUID
 import inspect
 
-from core_platform.services.audit.event_store_service import EventStoreService
 from core_platform.services.interfaces.service_protocols import ServiceResult
 from core_platform.utils.logging import get_logger
 

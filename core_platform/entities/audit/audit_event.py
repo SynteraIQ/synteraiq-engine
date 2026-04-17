@@ -75,7 +75,7 @@ class AuditEvent(Base):
     )
 
     # Streaming
-    stream_id = Column(String(100), nullable=False)  # Redis stream name
+    stream_id = Column(String(100), nullable=False)  # logical grouping id for the event
 
     def __repr__(self) -> str:
         """String representation."""

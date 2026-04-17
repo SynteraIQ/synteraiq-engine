@@ -193,7 +193,7 @@ async def delete_department(
 @router.get("", summary="Search and list departments")
 async def search_departments(
     page: int = Query(1, ge=1, description="Page number"),
-    page_size: int = Query(20, ge=1, le=100, description="Items per page"),
+    page_size: int = Query(20, ge=1, le=500, description="Items per page"),
     search: Optional[str] = Query(None, description="Search by name, code, or description"),
     is_active: Optional[bool] = Query(None, description="Filter by active status"),
     parent_id: Optional[UUID] = Query(None, description="Filter by parent department"),

@@ -5,19 +5,19 @@ Clean, organized workflow services following CQRS pattern.
 
 Structure:
 - core/: Approver resolution
-- definitions/: Workflow definitions + ReactFlow visual builder
+- definitions/: Workflow definitions
 - execution/: CQRS services - Commands & Queries
 
 Services:
 - ApproverResolutionService: Domain-agnostic approver resolution
 - WorkflowDefinitionService: Workflow schema management
-- ReactFlowWorkflowService: Visual workflow builder (n8n-style)
 - WorkflowOrchestrationService: Workflow commands (start, pause, resume, cancel)
 - WorkflowStepOrchestrationService: Step commands (approve, reject, hold, release) - Temporal-first
 - WorkflowQueryService: Queries (get, list, search, history)
 - StepRunQueryService: Step queries
 
 Cleanup History:
+- Deleted: ReactFlowWorkflowService (visual builder not used for handover)
 - Deleted: WorkflowApprovalService (907 lines, database-first logic)
 - Deleted: validation/, management/ (empty directories)
 - Deleted: analytics/, initialization/, registry/, search/ (orphaned)
@@ -25,7 +25,6 @@ Cleanup History:
 
 # Definition Services
 from .definitions.definition_service import WorkflowDefinitionService
-from .definitions.react_flow_workflow_service import ReactFlowWorkflowService
 
 # Execution Services (CQRS Pattern - Temporal-First)
 from .execution import (
@@ -44,7 +43,6 @@ from .definitions.definition_service import WorkflowDefinitionService as Workflo
 __all__ = [
     # Definitions
     "WorkflowDefinitionService",
-    "ReactFlowWorkflowService",
 
     # Execution (CQRS - Temporal-First)
     "WorkflowOrchestrationService",

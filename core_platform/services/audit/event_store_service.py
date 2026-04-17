@@ -33,7 +33,7 @@ class EventStoreService(BaseService):
     - Event querying and filtering
     - Entity history reconstruction
     - Time-travel queries
-    - Event publishing to Redis Streams
+    - Persistence in PostgreSQL only (no Redis / stream broker in this distribution)
     """
 
     def __init__(self, session: AsyncSession, event_publisher: Optional[EventPublisher] = None):
@@ -49,14 +49,6 @@ class EventStoreService(BaseService):
         if not self._event_repo:
             self._event_repo = EventStoreRepository(self.session)
         return self._event_repo
-
-    async def _get_event_publisher(self) -> Optional[EventPublisher]:
-        """Lazy-load event publisher."""
-        if self._event_publisher is None:
-            # Create and initialize publisher
-            self._event_publisher = EventPublisher()
-            await self._event_publisher.initialize()
-        return self._event_publisher
 
     async def store_event(
         self,
@@ -111,7 +103,7 @@ class EventStoreService(BaseService):
                     errors=["INVALID_PAYLOAD"]
                 )
 
-            # Generate stream ID (Redis stream name)
+            # Logical stream identifier stored on the audit row (not Redis-specific)
             stream_id = f"audit:{account_id}:{entity_type}"
 
             # Create event in PostgreSQL (source of truth)
@@ -136,12 +128,9 @@ class EventStoreService(BaseService):
                 }
             )
 
-            # Publish to Redis Streams (fire-and-forget, non-blocking)
-            event_publisher = await self._get_event_publisher()
-            if event_publisher:
-                await event_publisher.publish_event(event)
-            else:
-                logger.debug("EventPublisher not available - skipping Redis publish")
+            # Optional extra publisher (e.g. tests); default is PostgreSQL only
+            if self._event_publisher is not None:
+                await self._event_publisher.publish_event(event)
 
             return ServiceResult.success_result(
                 message="Event stored successfully",

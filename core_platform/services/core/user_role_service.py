@@ -62,7 +62,7 @@ class UserRoleService(BaseService):
             "expires_at": result.data.expires_at.isoformat() if result.data and result.data.expires_at else None
         },
         extract_account_id=lambda args, kwargs, result: kwargs.get("account_id"),
-        extract_actor_id=lambda args, kwargs, result: kwargs.get("assigned_by")
+        extract_actor_id=lambda args, kwargs: kwargs.get("assigned_by"),
     )
     async def assign_role(
         self,

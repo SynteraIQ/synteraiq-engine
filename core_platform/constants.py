@@ -89,6 +89,17 @@ UserRole = Literal[
 ]
 
 # ============================================================================
+# RBAC — CapEx proposal initiation
+# ============================================================================
+
+# Never implied by global system.admin / *.admin or by capex.admin alone.
+# Assign explicitly to initiator (or other) roles that may draft and submit proposals.
+CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS: FrozenSet[str] = frozenset({
+    "capex.proposal.create",
+    "capex.proposal.submit",
+})
+
+# ============================================================================
 # SUBSCRIPTION CONSTANTS
 # ============================================================================
 

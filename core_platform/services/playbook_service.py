@@ -483,7 +483,7 @@ class PlaybookService:
     async def seed_native_playbooks(
         self,
         account_id: UUID,
-        user_id: UUID
+        user_id: Optional[UUID] = None,
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Seed native playbooks for an account (idempotent)
@@ -631,7 +631,7 @@ class PlaybookService:
             )
 
     def _get_native_playbook_definitions(self) -> List[Dict[str, Any]]:
-        """Get native playbook definitions"""
+        """Native playbook definitions (handover: CapEx assistant only)."""
         return [
             {
                 "code": "capex-iq",  # Changed to match navigation structure
@@ -640,14 +640,6 @@ class PlaybookService:
                 "version": "1.0.0",
                 "description": "AI-powered capital expenditure proposal management with intelligent approvals, cross-utilization, and budget tracking",
                 "manifest": self._get_capex_manifest()
-            },
-            {
-                "code": "knowledge-iq",
-                "name": "AI Governed Knowledge",
-                "domain": "knowledge",
-                "version": "1.0.0",
-                "description": "AI-governed knowledge base: document ingestion, semantic Q&A, and citations",
-                "manifest": self._get_knowledge_manifest()
             },
         ]
 
@@ -820,43 +812,37 @@ class PlaybookService:
             }
         }
 
-    def _get_knowledge_manifest(self) -> Dict[str, Any]:
-        """Native KnowledgeIQ / KnowledgeHub manifest (UI lives at /{account}/knowledge)."""
-        return {
-            "navigation": {
-                "route_base": "knowledge",
-                "icon": "book-open",
-                "slug": "knowledge",
-                "color": "#0EA5E9",
-                "tabs": [
-                    {"id": "insights", "label": "AI Insights", "route": ""},
-                    {"id": "library", "label": "Library", "route": "documents-library"},
-                    {"id": "search", "label": "Search", "route": "search"},
-                    {"id": "upload", "label": "Upload", "route": "upload"},
-                    {"id": "ask", "label": "Ask", "route": "ask-v2"},
-                    {"id": "review", "label": "Review", "route": "review"},
-                    {"id": "feedback", "label": "Feedback", "route": "feedback"},
-                ],
-            },
-            "workflows": [],
-            "business_roles": [],
-            "entities": ["knowledge_item", "kb_chunk", "kb_blob", "kb_review"],
-            "agents": [
-                {
-                    "id": "knowledge_assistant",
-                    "name": "Knowledge Assistant",
-                    "model": "gpt-4o-mini",
-                    "purpose": "Help users upload, govern, and query organizational knowledge",
-                    "capabilities": [
-                        "document_ingestion",
-                        "semantic_qa",
-                        "source_citations",
-                    ],
-                }
-            ],
-            "features": {
-                "document_upload": True,
-                "ask_iq": True,
-                "review_workflow": True,
-            },
-        }
+
+async def ensure_capex_playbooks_on_startup() -> None:
+    """
+    Idempotent: ensure the native CapEx playbook exists for every non-deleted account.
+    Intended for handover deployments that only ship the CapEx assistant.
+    """
+    from sqlalchemy import select
+
+    from core_platform.db.async_session import get_async_session_context
+    from core_platform.entities.core.account import Account
+
+    log = get_logger(__name__)
+    async with get_async_session_context() as session:
+        result = await session.execute(select(Account.id).where(Account.deleted_at.is_(None)))
+        account_ids = [row[0] for row in result.all()]
+        if not account_ids:
+            log.info("CapEx playbook startup seed: no accounts in database")
+            return
+
+        svc = PlaybookService(session)
+        for account_id in account_ids:
+            res = await svc.seed_native_playbooks(account_id=account_id, user_id=None)
+            if res.success:
+                log.info(
+                    "CapEx playbook startup seed OK for account %s: %s",
+                    account_id,
+                    (res.data or {}).get("summary", res.message),
+                )
+            else:
+                log.error(
+                    "CapEx playbook startup seed failed for account %s: %s",
+                    account_id,
+                    res.message,
+                )

@@ -33,7 +33,7 @@ from api_gateway.contracts.v1.enums import ProposalType
 from api_gateway.contracts.v1.base import ErrorResponse
 from datetime import datetime
 
-from ai_platform.core.document_ingestion import DocumentIngestionService
+from ai_platform.core.autofill_documents import DocumentIngestionService
 
 
 logger = logging.getLogger(__name__)

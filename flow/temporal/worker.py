@@ -3,6 +3,10 @@ Temporal Worker Configuration
 
 Configures and runs Temporal workers for workflow execution.
 
+Application policy: only CapEx proposal workflows are started from the API
+(see entity_type_uses_temporal_workflow). This worker runs DefinitionExecutorWorkflow
+and CapEx-related activities for those runs.
+
 Worker Types:
 - Fast worker: < 5s tasks (approvals, notifications)
 - Standard worker: 5-60s tasks (validations, computations)

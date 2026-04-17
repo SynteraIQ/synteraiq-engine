@@ -2,7 +2,8 @@
 Service layer for workflow orchestration.
 
 Handles starting, pausing, resuming, and cancelling workflow runs
-with proper definition resolution, snapshot creation, and Temporal integration.
+with proper definition resolution, snapshot creation, and optional Temporal
+integration (Temporal is started only for CapEx proposal entities).
 """
 
 from typing import Any, Dict, List, Optional
@@ -30,6 +31,7 @@ from core_platform.repositories import (
 )
 from flow.core.models import WorkflowDefinition as WorkflowModel
 from flow.temporal.workflows import DefinitionExecutorWorkflow
+from core_platform.services.workflow.entity_config_registry import entity_type_uses_temporal_workflow
 
 # Constants
 DEFAULT_TIMEOUT_MINUTES = 10080  # 7 days
@@ -83,7 +85,7 @@ class WorkflowOrchestrationService:
         context: Optional[Dict[str, Any]] = None
     ) -> ServiceResult[Dict[str, Any]]:
         """
-        Start a new workflow run with proper snapshot and Temporal execution.
+        Start a new workflow run with proper snapshot; starts Temporal only for CapEx proposals.
 
         Args:
             account_id: Account ID for multi-tenancy
@@ -102,7 +104,7 @@ class WorkflowOrchestrationService:
                 - Additional dynamic data
 
         Returns:
-            ServiceResult containing workflow run and temporal workflow ID
+            ServiceResult containing workflow run and optional temporal workflow ID (CapEx only)
 
         Raises:
             ValueError: If definition not found or not published
@@ -223,23 +225,31 @@ class WorkflowOrchestrationService:
             # The Temporal activity will run in a separate DB session and needs to see the workflow_run record
             self.logger.debug(f"Committed workflow_run {workflow_run.id} to database before starting Temporal workflow")
 
-            # Start Temporal workflow
-            # Ensure required fields are not None
-            if not workspace_id:
-                raise ValueError("workspace_id is required")
-            if not started_by_id:
-                raise ValueError("started_by is required (must be provided in context as 'submitter_id' or 'user_id')")
+            temporal_workflow_id: Optional[str] = None
+            if entity_type_uses_temporal_workflow(target_entity_type):
+                # Start Temporal workflow (CapEx proposals only)
+                if not workspace_id:
+                    raise ValueError("workspace_id is required")
+                if not started_by_id:
+                    raise ValueError(
+                        "started_by is required (must be provided in context as 'submitter_id' or 'user_id')"
+                    )
 
-            temporal_workflow_id = await self._start_temporal_workflow(
-                workflow_run_id=workflow_run.id,
-                workflow_definition=snapshot,
-                context=context or {},
-                entity_type=target_entity_type,
-                entity_id=target_entity_id,
-                account_id=account_id,
-                workspace_id=workspace_id,
-                started_by=started_by_id
-            )
+                temporal_workflow_id = await self._start_temporal_workflow(
+                    workflow_run_id=workflow_run.id,
+                    workflow_definition=snapshot,
+                    context=context or {},
+                    entity_type=target_entity_type,
+                    entity_id=target_entity_id,
+                    account_id=account_id,
+                    workspace_id=workspace_id,
+                    started_by=started_by_id,
+                )
+            else:
+                self.logger.info(
+                    "Skipping Temporal workflow start for non-CapEx entity_type=%s (database run only)",
+                    target_entity_type,
+                )
 
             # Log successful workflow start
             log_workflow_event(
@@ -545,8 +555,10 @@ class WorkflowOrchestrationService:
             }
         )
 
-        # If using Temporal, send pause signal
-        if self.temporal_client:
+        # If using Temporal, send pause signal (CapEx workflows only)
+        if self.temporal_client and entity_type_uses_temporal_workflow(
+            getattr(workflow_run, "entity_type", "") or ""
+        ):
             try:
                 handle = self.temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)
@@ -619,8 +631,10 @@ class WorkflowOrchestrationService:
             }
         )
 
-        # If using Temporal, send resume signal
-        if self.temporal_client:
+        # If using Temporal, send resume signal (CapEx workflows only)
+        if self.temporal_client and entity_type_uses_temporal_workflow(
+            getattr(workflow_run, "entity_type", "") or ""
+        ):
             try:
                 handle = self.temporal_client.get_workflow_handle(
                     workflow_id=str(workflow_run_id)

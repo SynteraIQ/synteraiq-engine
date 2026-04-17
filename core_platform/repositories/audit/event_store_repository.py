@@ -57,7 +57,7 @@ class EventStoreRepository(BaseRepository[AuditEvent]):
             entity_id: ID of the affected entity
             account_id: Account context
             payload: Event data (entity state, changes, etc.)
-            stream_id: Redis stream name
+            stream_id: Logical stream identifier stored on the event row
             actor_id: User who performed the action
             event_metadata: Request context (request_id, ip, etc.)
             entity_audit_id: Link to entity-specific audit table (workspace_audit_logs, etc.)

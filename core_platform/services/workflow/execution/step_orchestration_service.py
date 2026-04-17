@@ -1,20 +1,19 @@
 """
-Workflow Step Orchestration Service (Generic, Temporal-First)
+Workflow Step Orchestration Service (Temporal signals for CapEx)
 
-Orchestrates workflow step actions (RBAC + Signal sending).
-Works for ALL entity types (CapEx, PurchaseOrders, Invoices, etc.).
+Orchestrates workflow step actions (RBAC + Temporal signal sending).
+Temporal is only used for CapEx proposal workflows; other entity types are rejected.
 
-Does NOT update database - leaves that to Temporal activities.
+Does NOT update database — leaves that to Temporal activities for CapEx.
 
 ARCHITECTURE:
 - Validates user permissions (RBAC)
 - Checks step context (workflow, step state)
-- Sends signal to Temporal
+- Sends signal to Temporal (CapEx only)
 - Returns enriched response for UI
 
 DATABASE UPDATES:
-- None! Database updates happen via Temporal activities
-- This ensures consistency and recoverability
+- None for this path; Temporal activities apply changes for CapEx
 """
 
 from typing import Dict, Any, Optional, List
@@ -29,29 +28,25 @@ from core_platform.repositories.workflow import WorkflowRunRepository, StepRunRe
 from core_platform.exceptions import BusinessException
 from core_platform.exceptions.workflow_exceptions import TemporalErrorCodes
 from core_platform.utils.logging import get_logger
+from core_platform.services.workflow.entity_config_registry import entity_type_uses_temporal_workflow
 
 logger = get_logger(__name__)
 
 
 class WorkflowStepOrchestrationService:
     """
-    Generic orchestration service for workflow step actions.
+    Orchestration for workflow step actions that use Temporal (CapEx proposals only).
 
     Responsibilities:
     1. RBAC validation (can user act on this step?)
     2. State validation (is step actionable?)
-    3. Signal sending (to Temporal)
+    3. Signal sending to Temporal (CapEx entity types only)
     4. Response enrichment (for UI)
 
     NOT responsible for:
     - Database updates (handled by Temporal activities)
     - Workflow state transitions (handled by Temporal)
     - Entity status updates (handled by activities)
-
-    GENERIC:
-    - Works for ALL entity types (CapEx, PO, Invoice, etc.)
-    - No domain-specific logic
-    - Dispatches to entity-specific activities via Temporal
     """
 
     def __init__(self, session: AsyncSession):
@@ -61,6 +56,21 @@ class WorkflowStepOrchestrationService:
 
         # Lazy-load Temporal client
         self._temporal_client = None
+
+    def _temporal_capex_only_guard(self, workflow_run) -> Optional[ServiceResult]:
+        """Reject step actions when the run is not a CapEx proposal (Temporal not used)."""
+        et = getattr(workflow_run, "entity_type", None) or ""
+        if entity_type_uses_temporal_workflow(et):
+            return None
+        logger.warning(
+            "Step orchestration requested for non-CapEx entity_type=%s — Temporal is CapEx-only",
+            et,
+        )
+        return ServiceResult.error_result(
+            message="Temporal workflow actions are only supported for CapEx proposal workflows",
+            errors=["TEMPORAL_CAPEX_ONLY"],
+            metadata={"entity_type": et},
+        )
 
     async def _ensure_temporal_client(self):
         """Lazy-load Temporal client."""
@@ -230,6 +240,10 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
                 )
 
+            guard = self._temporal_capex_only_guard(workflow_run)
+            if guard is not None:
+                return guard
+
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
@@ -398,6 +412,10 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
                 )
 
+            guard = self._temporal_capex_only_guard(workflow_run)
+            if guard is not None:
+                return guard
+
             # 2. Get all steps for this workflow
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
@@ -551,6 +569,10 @@ class WorkflowStepOrchestrationService:
                     errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
                 )
 
+            guard = self._temporal_capex_only_guard(workflow_run)
+            if guard is not None:
+                return guard
+
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 
             # Find step by step run UUID
@@ -688,6 +710,10 @@ class WorkflowStepOrchestrationService:
                     message="Workflow has already terminated (rejected, completed, or failed). No further actions are allowed.",
                     errors=[TemporalErrorCodes.WORKFLOW_ALREADY_COMPLETED]
                 )
+
+            guard = self._temporal_capex_only_guard(workflow_run)
+            if guard is not None:
+                return guard
 
             all_steps = await self.step_run_repo.find_by_workflow_run_id(workflow_run_id)
 

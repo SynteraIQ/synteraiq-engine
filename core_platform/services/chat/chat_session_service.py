@@ -20,18 +20,17 @@ from core_platform.services.base_service import BaseService
 from core_platform.services.interfaces.service_protocols import ServiceResult, ServiceResultStatus
 from core_platform.exceptions.business import ValidationException, ResourceNotFoundException
 from core_platform.utils.logging import get_logger
-from ai_platform.llm_gateway import create_llm_client
-from ai_platform.llm_gateway.client import LLMClient
+from ai_platform.llm_gateway.chat_simple_client import ChatSimpleGateway, create_chat_llm_client
 
 logger = get_logger(__name__)
 
-_chat_llm_client: Optional[LLMClient] = None
+_chat_llm_client: Optional[ChatSimpleGateway] = None
 
 
-def _get_chat_llm_client() -> LLMClient:
+def _get_chat_llm_client() -> ChatSimpleGateway:
     global _chat_llm_client
     if _chat_llm_client is None:
-        _chat_llm_client = create_llm_client(
+        _chat_llm_client = create_chat_llm_client(
             enable_routing=True,
             enable_cache=True,
             openai_config={"default_model": "gpt-4o-mini"}

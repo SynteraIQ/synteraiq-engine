@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
-from ai_platform.core.document_ingestion import DocumentPayload
+from ai_platform.core.autofill_documents import DocumentPayload
 
 
 class AutofillSuggestion(BaseModel):

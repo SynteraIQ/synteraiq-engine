@@ -9,7 +9,7 @@ from ai_platform.llm_gateway.simple_client import SimpleLLMClient, create_simple
 
 from ai_platform.autofill.agent import AutofillAgent
 from ai_platform.autofill.ports import AutofillResult
-from ai_platform.core.document_ingestion import DocumentPayload
+from ai_platform.core.autofill_documents import DocumentPayload
 from core_platform.services.finance.capex.autofill_config import load_autofill_field_config
 
 logger = logging.getLogger(__name__)

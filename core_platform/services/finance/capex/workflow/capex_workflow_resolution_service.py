@@ -161,9 +161,9 @@ class CapExWorkflowResolutionService:
         IMPORTANT: All amounts are in account's default currency unit (NOT absolute currency).
         Direct comparison without conversion.
 
-        Conditions checked:
-        - amount_min <= proposal.amount (in account currency unit)
-        - amount_max >= proposal.amount (in account currency unit)
+        Conditions checked (same semantics as ApprovalMatrixRepository._matches_conditions):
+        - amount_min <= proposal.amount (in account currency unit; inclusive)
+        - amount_max: proposal.amount < amount_max (exclusive upper bound; omit/null = unlimited)
         - category (budgeted/unbudgeted)
         - requires_cross_util flag (for filtering cross-util matrices)
         - cross_util_type (for filtering internal vs external cross-util)

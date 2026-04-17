@@ -18,8 +18,8 @@ ARCHITECTURE:
                 └─> Repositories (data access)
 
 EXAMPLES:
-  - CapEx Approval: DefinitionExecutorWorkflow + BudgetCheckAgent + ApprovalAgent
-  - Cross-Utilization: DefinitionExecutorWorkflow + CrossUtilizationAgent
+  - CapEx Approval: DefinitionExecutorWorkflow + ApprovalAgent + WorkflowAgent (budget ops)
+  - Cross-Utilization: DefinitionExecutorWorkflow + services (CrossUtilizationService) / WorkflowAgent
   - Hiring Process: DefinitionExecutorWorkflow + BackgroundCheckAgent + OfferGeneratorAgent
   - Procurement: DefinitionExecutorWorkflow + VendorVerificationAgent + PriceComparisonAgent
 
@@ -35,7 +35,7 @@ DESIGN PATTERN:
 DELETED (2025-11-02):
 - CapExProposalWorkflow → Merged into DefinitionExecutorWorkflow
 - ConductorWorkflow → Duplicate, removed
-- CrossUtilizationWorkflow → Use CrossUtilizationAgent instead
+- CrossUtilizationWorkflow → superseded by DefinitionExecutorWorkflow + CapEx/cross-util services
 """
 
 from .definition_executor_workflow import DefinitionExecutorWorkflow

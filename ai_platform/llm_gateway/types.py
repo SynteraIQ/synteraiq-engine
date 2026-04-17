@@ -116,6 +116,27 @@ class LLMResponse:
         return self.finish_reason in (None, "stop")
 
 
+@dataclass
+class LLMExecutorRequest:
+    """Request from orchestrator's LLMExecutor."""
+
+    task_type: str
+    prompt: Optional[str] = None
+    template_name: Optional[str] = None
+    template_vars: Optional[Dict[str, Any]] = None
+    context: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[str] = None
+    user_id: Optional[str] = None
+    output_format: Optional[Any] = None  # typically OutputFormat from parser.base
+    schema: Optional[Dict[str, Any]] = None
+    functions: Optional[List[Dict[str, Any]]] = None
+    max_cost: Optional[float] = None
+    max_latency_ms: Optional[int] = None
+    cache_enabled: bool = True
+    stream: bool = False
+    compliance_hint: Optional[str] = None
+
+
 __all__ = [
     "ModelCapability",
     "ModelSize",
@@ -124,4 +145,5 @@ __all__ = [
     "LLMMessage",
     "LLMRequest",
     "LLMResponse",
+    "LLMExecutorRequest",
 ]

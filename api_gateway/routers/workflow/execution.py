@@ -32,12 +32,21 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
+
+class WorkflowStepActionRequest(BaseModel):
+    """Body for POST .../steps/{step_id}/action."""
+
+    action: Literal["approve", "reject", "hold", "release"]
+    comment: Optional[str] = None
+    reason: Optional[str] = None
+    project_selections: Optional[Dict[str, Any]] = None
+    approved_amount: Optional[float] = None
+
 from api_gateway.dependencies.service_handler import ServiceHandler
 from api_gateway.dependencies.auth import CurrentUser, get_current_user
 from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.workflow.workflow import WorkflowMapper
 from api_gateway.utils.pagination_helper import build_paginated_response
-from api_gateway.contracts.v1.workflow.execution import WorkflowStepActionRequest
 
 from core_platform.services.workflow import (
     WorkflowOrchestrationService,
