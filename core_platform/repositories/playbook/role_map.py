@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.playbook import RoleMap
 from core_platform.entities.core import BusinessRole
+from core_platform.entities.core.user import User
+from core_platform.constants import USER_STATUS_ACTIVE
 from core_platform.repositories.base_repository import BaseRepository
 
 
@@ -346,11 +348,13 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         stmt = (
             select(RoleMap.user_id)
             .join(BusinessRole, BusinessRole.id == RoleMap.business_role_id)
+            .join(User, User.id == RoleMap.user_id)
             .where(
                 and_(
                     BusinessRole.code == role_code,
                     RoleMap.account_id == account_id,
-                    BusinessRole.deleted_at.is_(None)  # BusinessRole soft delete check
+                    BusinessRole.deleted_at.is_(None),  # BusinessRole soft delete check
+                    User.status == USER_STATUS_ACTIVE,
                 )
             )
         )
@@ -383,7 +387,8 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         """
         conditions = [
             RoleMap.business_role_id == business_role_id,
-            RoleMap.account_id == account_id
+            RoleMap.account_id == account_id,
+            User.status == USER_STATUS_ACTIVE,
         ]
 
         # Optional context filtering
@@ -406,7 +411,11 @@ class RoleMapRepository(BaseRepository[RoleMap]):
             )
 
         # For DISTINCT with ORDER BY, we need to include the ORDER BY column in SELECT
-        stmt = select(RoleMap.user_id, RoleMap.is_primary).where(and_(*conditions))
+        stmt = (
+            select(RoleMap.user_id, RoleMap.is_primary)
+            .join(User, User.id == RoleMap.user_id)
+            .where(and_(*conditions))
+        )
         stmt = self._apply_soft_delete_filter(stmt)
         # Order by primary mapping first for consistent results
         stmt = stmt.order_by(RoleMap.is_primary.desc()).distinct()
@@ -444,12 +453,14 @@ class RoleMapRepository(BaseRepository[RoleMap]):
         stmt = (
             select(RoleMap.user_id)
             .join(DepartmentMembership, RoleMap.user_id == DepartmentMembership.user_id)
+            .join(User, User.id == RoleMap.user_id)
             .where(
                 and_(
                     RoleMap.business_role_id == business_role_id,
                     RoleMap.account_id == account_id,
                     DepartmentMembership.department_id == department_id,
-                    DepartmentMembership.status == 'active'
+                    DepartmentMembership.status == 'active',
+                    User.status == USER_STATUS_ACTIVE,
                 )
             )
         )

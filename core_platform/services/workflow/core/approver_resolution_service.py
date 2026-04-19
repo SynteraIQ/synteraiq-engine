@@ -15,6 +15,7 @@ from core_platform.repositories.playbook.role_map import RoleMapRepository
 from core_platform.repositories.core.user import UserRepository
 from core_platform.entities.core.user import User
 from core_platform.exceptions import ResourceNotFoundException, BusinessException
+from core_platform.constants import USER_STATUS_ACTIVE
 from core_platform.utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -152,11 +153,14 @@ class ApproverResolutionService:
         for role_map in role_maps:
             user = await self.user_repo.get_by_id(role_map.user_id)
 
-            if user and user.is_active:
+            if user and getattr(user, "status", None) == USER_STATUS_ACTIVE:
                 approvers.append(user)
                 logger.debug(f"  ✅ Approver: {user.full_name} ({user.email})")
             else:
-                logger.warning(f"  ⚠️ User {role_map.user_id} is inactive or not found")
+                logger.warning(
+                    f"  ⚠️ User {role_map.user_id} is inactive or not found "
+                    f"(status={getattr(user, 'status', None) if user else None})"
+                )
 
         if not approvers:
             raise BusinessException(

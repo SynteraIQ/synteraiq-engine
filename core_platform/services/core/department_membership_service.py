@@ -19,6 +19,7 @@ from core_platform.repositories.core.department import DepartmentRepository
 from core_platform.entities.core.memberships import DepartmentMembership
 from core_platform.entities.core.user import User
 from core_platform.entities.core.department import Department
+from core_platform.services.core.user_assignability import require_active_user_for_assignment
 
 
 class DepartmentMembershipService:
@@ -68,10 +69,8 @@ class DepartmentMembershipService:
         Raises:
             ValueError: If user or department doesn't exist
         """
-        # Validate user exists
         user = await self._user_repo.get_by_id(user_id)
-        if not user:
-            raise ValueError(f"User {user_id} not found")
+        require_active_user_for_assignment(user)
 
         # Validate department exists
         department = await self._dept_repo.get_by_id(department_id)

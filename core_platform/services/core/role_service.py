@@ -35,7 +35,10 @@ from core_platform.services.error_codes import (
     get_error_message,
     determine_severity
 )
-from core_platform.constants import CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS
+from core_platform.constants import (
+    CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS,
+    is_read_permission_key,
+)
 
 logger = get_logger(__name__)
 
@@ -1518,6 +1521,11 @@ class RoleService(BaseService):
                         continue
                     perm = rp.permission
                     if perm.key == "system.admin":
+                        if is_read_permission_key(permission_key):
+                            logger.info(
+                                f"User {user_id} has read permission '{permission_key}' via system admin in role '{role.name}'"
+                            )
+                            return True, role_names, f"Permission granted via system admin (read) in role: {role.name}"
                         if permission_key in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS:
                             continue
                         logger.info(f"User {user_id} has permission '{permission_key}' via system admin in role '{role.name}'")
@@ -1695,9 +1703,12 @@ class RoleService(BaseService):
 
         try:
             # Account Admin gets ALL permissions via system-wide permissions
-            # This solves the bootstrap problem - first user can do everything
+            # This solves the bootstrap problem - first user can do everything.
+            # Explicit CapEx proposal read so JWT/UI/catalog always show view access for
+            # proposals (create/update remain gated separately / initiator-only where applicable).
             account_admin_permissions = [
-                "system.admin"  # System admin permission grants all access
+                "system.admin",  # Grants broad access except where explicitly restricted
+                "capex.proposal.read",
             ]
 
             # Use the new generic method to create/update Admin role with specific permissions

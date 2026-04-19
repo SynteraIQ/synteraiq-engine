@@ -15,6 +15,14 @@ from core_platform.repositories.core.user import UserRepository
 from core_platform.repositories.core.workspace_membership import WorkspaceMembershipRepository
 from core_platform.repositories.core.department_membership import DepartmentMembershipRepository
 
+# Slugs for roles that must have account-wide department visibility even if permission
+# rows are missing or outdated (matches create_or_update_account_admin_role / seeds).
+_ACCOUNT_WIDE_ROLE_SLUGS = frozenset({
+    "account_admin",
+    "account-admin",
+    "super-admin",
+})
+
 
 class UserContextService(BaseService):
     """
@@ -130,7 +138,7 @@ class UserContextService(BaseService):
             user_id: User ID to check
 
         Returns:
-            bool: True if user has system.admin or account.admin permission
+            bool: True if user has system.admin, account.admin, or an Account Admin / super-admin role slug.
         """
         # Get user with roles via repository
         user = await self._user_repo.get_by_id(user_id)
@@ -144,7 +152,18 @@ class UserContextService(BaseService):
                 if role_permission.permission:
                     user_permissions.add(role_permission.permission.key)
 
-        return 'system.admin' in user_permissions or 'account.admin' in user_permissions
+        if 'system.admin' in user_permissions or 'account.admin' in user_permissions:
+            return True
+
+        # Defensive: Account Admin (and platform super-admin) must not be scoped to zero
+        # departments when admin permission keys failed to load or were edited in DB.
+        for user_role in user.user_roles:
+            role = getattr(user_role, "role", None)
+            slug = getattr(role, "slug", None) if role else None
+            if slug and slug in _ACCOUNT_WIDE_ROLE_SLUGS:
+                return True
+
+        return False
 
     async def get_user_with_permissions(self, user_id: UUID) -> Optional[User]:
         """

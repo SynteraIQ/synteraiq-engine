@@ -19,6 +19,7 @@ import re
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import update, select, and_, or_
 
 from core_platform.db.async_session import AsyncSessionLocal as async_session
 from core_platform.repositories import UserRepository
@@ -26,7 +27,10 @@ from core_platform.repositories import AccountMembershipRepository
 from core_platform.repositories import WorkspaceMembershipRepository
 from core_platform.repositories import UserRoleRepository
 from core_platform.repositories import DepartmentMembershipRepository
-from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership
+from core_platform.entities.core.memberships import AccountMembership, WorkspaceMembership, DepartmentMembership
+from core_platform.entities.core.workspace import Workspace
+from core_platform.entities.core.department import Department
+from core_platform.entities.playbook import RoleMap
 from core_platform.entities.enums import UserStatus
 
 from core_platform.exceptions.business import (
@@ -1214,6 +1218,74 @@ class UserService(BaseService):
 
             return user
 
+    async def _cascade_disable_user_for_account(
+        self,
+        *,
+        user_id: UUID,
+        account_id: UUID,
+    ) -> None:
+        """End RoleMap validity and suspend dept/workspace memberships for this account."""
+        from datetime import timezone as dt_timezone
+
+        now = datetime.now(dt_timezone.utc)
+
+        await self.session.execute(
+            update(RoleMap)
+            .where(
+                and_(
+                    RoleMap.user_id == user_id,
+                    RoleMap.account_id == account_id,
+                    RoleMap.deleted_at.is_(None),
+                    or_(RoleMap.valid_to.is_(None), RoleMap.valid_to > now),
+                )
+            )
+            .values(valid_to=now, updated_at=now)
+        )
+
+        am_repo = AccountMembershipRepository(self.session)
+        acct_m = await am_repo.get(account_id, user_id)
+        if acct_m and acct_m.status == "active":
+            await am_repo.update_by_id(acct_m.id, status="suspended")
+
+        ws_result = await self.session.execute(
+            select(Workspace.id).where(Workspace.account_id == account_id)
+        )
+        ws_ids = [row[0] for row in ws_result.all()]
+        if ws_ids:
+            await self.session.execute(
+                update(WorkspaceMembership)
+                .where(
+                    and_(
+                        WorkspaceMembership.user_id == user_id,
+                        WorkspaceMembership.workspace_id.in_(ws_ids),
+                        WorkspaceMembership.status == "active",
+                    )
+                )
+                .values(status="suspended", updated_at=now)
+            )
+
+        dept_subq = (
+            select(Department.id)
+            .join(Workspace, Workspace.id == Department.workspace_id)
+            .where(Workspace.account_id == account_id)
+        )
+        await self.session.execute(
+            update(DepartmentMembership)
+            .where(
+                and_(
+                    DepartmentMembership.user_id == user_id,
+                    DepartmentMembership.department_id.in_(dept_subq),
+                    DepartmentMembership.status == "active",
+                )
+            )
+            .values(status="inactive", updated_at=now)
+        )
+
+        logger.info(
+            "Cascade disable completed for user in account",
+            extra={"user_id": str(user_id), "account_id": str(account_id)},
+        )
+
     # # Removed log_timing decorator
     @with_retry(max_attempts=3)
     async def update_user(
@@ -1227,6 +1299,7 @@ class UserService(BaseService):
         phone: Optional[str] = None,
         timezone: Optional[str] = None,
         language: Optional[str] = None,
+        is_active: Optional[bool] = None,
         # Membership updates (accepted but ignored for now - will be handled separately)
         role_ids: Optional[List[UUID]] = None,
         department_ids: Optional[List[UUID]] = None,
@@ -1289,6 +1362,14 @@ class UserService(BaseService):
             if language is not None:
                 update_data['language'] = language
 
+            status_changed_to_inactive = False
+            if is_active is not None:
+                new_status = UserStatus.ACTIVE.value if is_active else UserStatus.INACTIVE.value
+                if user.status != new_status:
+                    update_data['status'] = new_status
+                    if is_active is False and account_id:
+                        status_changed_to_inactive = True
+
             if update_data:
                 update_data['updated_by'] = current_user_id
                 user = await user_repo.update_by_id(user_id, **update_data)
@@ -1300,6 +1381,9 @@ class UserService(BaseService):
                         'fields_updated': list(update_data.keys())
                     }
                 )
+
+            if status_changed_to_inactive and account_id:
+                await self._cascade_disable_user_for_account(user_id=user_id, account_id=account_id)
 
             # NOTE: Role, department, and workspace assignments handled via dedicated endpoints
             # This keeps the pattern consistent across all membership types:
@@ -1330,6 +1414,25 @@ class UserService(BaseService):
                 logger.warning(f"Entity audit write failed (update still succeeded): {e}", exc_info=True)
 
             return user
+
+    async def delete_user(
+        self,
+        *,
+        user_id: UUID,
+        account_id: UUID,
+        current_user_id: Optional[UUID] = None,
+        request_id: Optional[str] = None,
+    ):
+        """
+        Disable the user (prefer over hard delete). Aligns DELETE /users/{id} with product policy.
+        """
+        return await self.update_user(
+            user_id=user_id,
+            is_active=False,
+            account_id=account_id,
+            current_user_id=current_user_id,
+            request_id=request_id,
+        )
 
     # # Removed log_timing decorator
     async def change_password(

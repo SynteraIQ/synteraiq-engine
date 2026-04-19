@@ -18,6 +18,7 @@ from core_platform.repositories.core.workspace_membership import WorkspaceMember
 from core_platform.repositories.core.user import UserRepository
 from core_platform.repositories.core.workspace import WorkspaceRepository
 from core_platform.entities.core.memberships import WorkspaceMembership
+from core_platform.services.core.user_assignability import require_active_user_for_assignment
 
 
 class WorkspaceMembershipService:
@@ -65,10 +66,8 @@ class WorkspaceMembershipService:
         Raises:
             ValueError: If user or workspace doesn't exist
         """
-        # Validate user exists
         user = await self._user_repo.get_by_id(user_id)
-        if not user:
-            raise ValueError(f"User {user_id} not found")
+        require_active_user_for_assignment(user)
 
         # Validate workspace exists
         workspace = await self._workspace_repo.get_by_id(workspace_id)

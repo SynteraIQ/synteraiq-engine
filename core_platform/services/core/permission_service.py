@@ -25,7 +25,10 @@ from core_platform.services.error_codes import (
     get_error_message,
     determine_severity
 )
-from core_platform.constants import CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS
+from core_platform.constants import (
+    CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS,
+    is_read_permission_key,
+)
 
 logger = get_logger(__name__)
 
@@ -388,8 +391,16 @@ class PermissionService(BaseService):
                         continue
                     return True
 
-        # Global admin check (never implies CapEx proposal create/submit — use explicit grants)
-        if 'system.admin' in available or '*.admin' in available:
+        # system.admin: explicit guarantee for all read-like keys (stable contract)
+        if 'system.admin' in available:
+            if is_read_permission_key(requested):
+                return True
+            if requested in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS:
+                return False
+            return True
+
+        # Wildcard *.admin (never implies CapEx proposal create/submit)
+        if '*.admin' in available:
             if requested in CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS:
                 return False
             return True

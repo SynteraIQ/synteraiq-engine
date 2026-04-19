@@ -6,7 +6,7 @@ User management with clean ServiceHandler pattern.
 
 from typing import Dict, Any, List, Optional
 from uuid import UUID
-from fastapi import APIRouter, Query, Body, Depends
+from fastapi import APIRouter, Query, Body, Depends, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.dependencies.service_handler import ServiceHandler
@@ -25,6 +25,9 @@ from api_gateway.contracts.v1.core.user import (
 from api_gateway.utils.pagination_helper import build_paginated_response
 
 from core_platform.services.core.user_service import UserService
+from core_platform.services.workflow.user_disable_workflow_service import (
+    run_after_user_disabled_workflows,
+)
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -272,9 +275,10 @@ async def create_user(
 async def update_user(
     user_id: UUID,
     request_data: UserUpdateRequest,
+    background_tasks: BackgroundTasks,
     _: bool = Depends(PermissionChecker("user.update")),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Update user information."""
 
@@ -297,6 +301,14 @@ async def update_user(
     if not result:
         handler.not_found("User", user_id)
 
+    if request_data.is_active is False and current_user.account_id:
+        background_tasks.add_task(
+            run_after_user_disabled_workflows,
+            user_id,
+            current_user.account_id,
+            current_user.id,
+        )
+
     return handler.success_response(
         data=UserMapper.to_response_dict(result),
         message="User updated successfully"
@@ -309,29 +321,37 @@ async def update_user(
 @router.delete("/{user_id}")
 async def delete_user(
     user_id: UUID,
+    background_tasks: BackgroundTasks,
     _: bool = Depends(PermissionChecker("user.delete")),
     session: AsyncSession = Depends(get_async_session),
-    current_user: CurrentUser = Depends(get_current_user)
+    current_user: CurrentUser = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Soft delete a user."""
+    """Disable the user (same effect as is_active=false — see UserService.delete_user)."""
 
     handler = ServiceHandler(session, current_user)
 
-    # Execute with transaction
-    # Session already manages transaction via dependency
     result = await handler.execute_service(
         service_class=UserService,
         method_name="delete_user",
         user_id=user_id,
-        account_id=current_user.account_id
+        account_id=current_user.account_id,
+        current_user_id=current_user.id,
     )
 
     if not result:
         handler.not_found("User", user_id)
 
+    if current_user.account_id:
+        background_tasks.add_task(
+            run_after_user_disabled_workflows,
+            user_id,
+            current_user.account_id,
+            current_user.id,
+        )
+
     return handler.success_response(
-        data=result,
-        message="User deleted successfully"
+        data=UserMapper.to_response_dict(result),
+        message="User disabled successfully"
     )
 
 

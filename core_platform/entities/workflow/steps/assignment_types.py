@@ -227,16 +227,28 @@ async def resolve_assignment(
     Raises:
         ValueError: If assignment cannot be resolved
     """
+    from sqlalchemy import select
+    from core_platform.entities.core.user import User
     from core_platform.repositories.core.user import UserRepository
     from core_platform.repositories.core.business_role import BusinessRoleRepository
     import logging
 
     logger = logging.getLogger(__name__)
+    from core_platform.constants import USER_STATUS_ACTIVE
 
     if assignment_type == AssignmentType.USER:
-        # Direct user assignment
-        user_ids = assignment_config.get('assigned_to_users', [])
-        return [str(uid) for uid in user_ids]
+        # Direct user assignment — only account-active users
+        raw_ids = assignment_config.get('assigned_to_users', [])
+        if not raw_ids:
+            return []
+        uuid_list = [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in raw_ids]
+        res = await context.session.execute(
+            select(User.id).where(
+                User.id.in_(uuid_list),
+                User.status == USER_STATUS_ACTIVE,
+            )
+        )
+        return [str(row[0]) for row in res.all()]
 
     elif assignment_type == AssignmentType.ROLE:
         # System role assignment

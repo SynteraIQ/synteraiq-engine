@@ -12,7 +12,7 @@ from uuid import UUID
 from datetime import datetime
 import json
 import logging
-from datetime import datetime
+import os
 
 from fastapi import APIRouter, Depends, Query, Body, File, UploadFile, Form, Response, HTTPException, status
 from api_gateway.validators.playbook_validator import validate_playbook
@@ -34,10 +34,18 @@ from api_gateway.contracts.v1.common.pagination import (
     PaginationMeta
 )
 from core_platform.services.finance.capex import CapExProposalService, WorkflowSubmissionService, AttachmentService
+from core_platform.services.finance.capex.proposal.attachment_service import (
+    DEFAULT_MAX_FILE_SIZE as _DEFAULT_ATTACHMENT_MAX_BYTES,
+)
 from core_platform.services.core.user_context_service import UserContextService
 from api_gateway.dependencies.department_access import resolve_department_access
 
 logger = logging.getLogger(__name__)
+
+# Same limit as AttachmentService.upload_attachment (env MAX_ATTACHMENT_SIZE, default 100MB)
+_PROPOSAL_CREATE_FILE_MAX_BYTES = int(
+    os.environ.get("MAX_ATTACHMENT_SIZE", str(_DEFAULT_ATTACHMENT_MAX_BYTES))
+)
 
 router = APIRouter(prefix="/playbooks/{playbook_slug}/proposals", tags=["Proposals"])
 
@@ -435,9 +443,10 @@ async def create_proposal(
             if attachment.filename:
                 # Validate file
                 content = await attachment.read()
-                if len(content) > 10 * 1024 * 1024:  # 10MB limit
+                if len(content) > _PROPOSAL_CREATE_FILE_MAX_BYTES:
+                    max_mb = max(1, _PROPOSAL_CREATE_FILE_MAX_BYTES // (1024 * 1024))
                     handler.error_response(
-                        message=f"File {attachment.filename} exceeds 10MB limit",
+                        message=f"File {attachment.filename} exceeds maximum size ({max_mb}MB)",
                         code="FILE_TOO_LARGE",
                         status_code=400
                     )

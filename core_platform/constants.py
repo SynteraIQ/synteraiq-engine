@@ -99,6 +99,23 @@ CAPEX_PROPOSAL_INITIATION_PERMISSION_KEYS: FrozenSet[str] = frozenset({
     "capex.proposal.submit",
 })
 
+
+def is_read_permission_key(permission_key: str) -> bool:
+    """
+    True if the key denotes read/browse access (e.g. *.read, audit.read.own).
+
+    Used so ``system.admin`` can explicitly satisfy every read permission regardless
+    of other product rules that may narrow write/initiation access.
+    """
+    if not permission_key:
+        return False
+    if permission_key.endswith(".read"):
+        return True
+    if ".read." in permission_key:
+        return True
+    return False
+
+
 # ============================================================================
 # SUBSCRIPTION CONSTANTS
 # ============================================================================

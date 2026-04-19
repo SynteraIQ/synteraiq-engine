@@ -10,7 +10,9 @@ from sqlalchemy import select, and_, or_, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.core import BusinessRole
+from core_platform.entities.core.user import User
 from core_platform.entities.playbook import RoleMap
+from core_platform.constants import USER_STATUS_ACTIVE
 from core_platform.repositories.base_repository import BaseRepository
 from core_platform.utils.search import build_tokenized_search
 
@@ -324,4 +326,32 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
         await self.session.flush()
         await self.session.refresh(role)
         return role
+
+    async def get_users_by_role(
+        self,
+        role: str,
+        account_id: UUID
+    ) -> List[User]:
+        """
+        Users holding a business role code or display name (legacy assignment resolution).
+
+        Only account-active users (users.status == active) are returned.
+        """
+        stmt = (
+            select(User)
+            .join(RoleMap, RoleMap.user_id == User.id)
+            .join(BusinessRole, BusinessRole.id == RoleMap.business_role_id)
+            .where(
+                and_(
+                    RoleMap.account_id == account_id,
+                    RoleMap.deleted_at.is_(None),
+                    BusinessRole.deleted_at.is_(None),
+                    or_(BusinessRole.code == role, BusinessRole.name == role),
+                    User.status == USER_STATUS_ACTIVE,
+                )
+            )
+            .distinct()
+        )
+        result = await self.session.execute(stmt)
+        return list(result.scalars().all())
 

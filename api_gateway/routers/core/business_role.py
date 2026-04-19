@@ -18,6 +18,8 @@ from core_platform.db.async_session import get_async_session
 from api_gateway.mappers.playbook import BusinessRoleMapper, RoleMapMapper
 from core_platform.repositories.core import BusinessRoleRepository
 from core_platform.repositories.playbook import RoleMapRepository
+from core_platform.repositories.core import UserRepository
+from core_platform.services.core.user_assignability import require_active_user_for_assignment
 from core_platform.services.playbook import RoleResolverService
 from api_gateway.utils.pagination_helper import build_paginated_response
 from api_gateway.contracts.v1.finance.capex.cross_utilization import (
@@ -72,7 +74,7 @@ async def create_business_role(
     role = await repo.create(
         account_id=current_user.account_id,
         created_by=current_user.id,
-        **request_body.model_dump()
+        **request_body.to_service_dict(),
     )
 
     # Commit is handled by FastAPI's session lifecycle
@@ -190,7 +192,7 @@ async def update_business_role(
             detail="Business role not found"
         )
 
-    update_data = request_body.model_dump(exclude_unset=True)
+    update_data = request_body.to_service_dict(exclude_unset=True)
     if not update_data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -249,11 +251,20 @@ async def create_role_mapping(
     """
     handler = ServiceHandler(session, current_user)
 
+    data = request_body.to_service_dict()
+    uid = data.get("user_id") or getattr(request_body, "user_id", None)
+    if uid:
+        try:
+            u = await UserRepository(session).get_by_id(uid)
+            require_active_user_for_assignment(u)
+        except ValueError as e:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
     repo = RoleMapRepository(session)
     role_map = await repo.create(
         account_id=current_user.account_id,
         created_by=current_user.id,
-        **request_body.model_dump()
+        **data,
     )
 
     # Commit handled by session lifecycle

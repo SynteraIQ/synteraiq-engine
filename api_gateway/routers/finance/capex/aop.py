@@ -242,6 +242,10 @@ async def get_project_insights(
         None,
         description="When set, aggregate only this fiscal year's AOP year rows per project",
     ),
+    exclude_draft: bool = Query(
+        False,
+        description="When true, exclude draft projects from totals (dashboard Planned AOP strip)",
+    ),
     # Authentication only - READ is public to all authenticated users
     current_user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_async_session)
@@ -293,7 +297,8 @@ async def get_project_insights(
             department_id=effective_dept_id,
             department_ids=effective_dept_ids,
             status_filter=status,
-            fiscal_year_filter=fiscal_year
+            fiscal_year_filter=fiscal_year,
+            exclude_draft=exclude_draft,
         )
 
         if not result.success:

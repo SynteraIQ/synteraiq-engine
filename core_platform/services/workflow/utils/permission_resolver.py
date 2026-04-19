@@ -18,10 +18,14 @@ Design Principles:
 
 from typing import Tuple, List, Optional
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
+from sqlalchemy import select, and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_platform.entities.workflow.step_run import StepRun
+from core_platform.entities.core.rbac import UserRole
+from core_platform.entities.core.user import User
+from core_platform.constants import USER_STATUS_ACTIVE
 from core_platform.entities.workflow.steps import (
     ApprovalStep,
     BusinessRoleAssignment,
@@ -490,15 +494,29 @@ class WorkflowPermissionResolver:
             List of user UUIDs with this role
         """
         try:
-            # Get role with members
+            # Get role (RBAC); users resolved via active UserRole rows + active User.status
             role = await self.role_repo.get_by_id(role_id)
             if not role or role.account_id != account_id:
                 logger.warning(f"  ⚠️ Role {role_id} not found or wrong account")
                 return []
 
-            # Get user IDs from role members
-            user_ids = [member.user_id for member in role.members if member.is_active]
-            logger.debug(f"  ✓ Found {len(user_ids)} users with role '{role.name}'")
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            stmt = (
+                select(UserRole.user_id)
+                .join(User, User.id == UserRole.user_id)
+                .where(
+                    and_(
+                        UserRole.role_id == role_id,
+                        UserRole.account_id == account_id,
+                        UserRole.deleted_at.is_(None),
+                        User.status == USER_STATUS_ACTIVE,
+                        or_(UserRole.expires_at.is_(None), UserRole.expires_at > now),
+                    )
+                )
+            )
+            result = await self.session.execute(stmt)
+            user_ids = [row[0] for row in result.all()]
+            logger.debug(f"  ✓ Found {len(user_ids)} active users with role '{role.name}'")
             # Ensure all user_ids are UUID objects
             return [UUID(str(uid)) if not isinstance(uid, UUID) else uid for uid in user_ids]
 
