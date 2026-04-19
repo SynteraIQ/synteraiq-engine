@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import json
 import asyncio
+import os
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
@@ -209,6 +210,18 @@ class AutofillAgent(AutofillAgentPort):
         self.chunk_size = 3000  # fallback character chunks
         self.max_chunks = 50    # soft cap for large docs
         self.chunk_concurrency = 5  # limit parallel LLM calls per document
+        # Process at most this many chunks per document (evenly spaced sample). Keeps
+        # wall time predictable for sync autofill (~60s client timeout); set higher for fuller extraction.
+        self.max_chunks_to_process = max(1, int(os.getenv("AUTOFILL_MAX_CHUNKS_TO_PROCESS", "12")))
+        # Narrative enrichment sends one prompt; cap size to avoid provider latency/timeouts.
+        self.narrative_max_chars = max(2000, int(os.getenv("AUTOFILL_NARRATIVE_MAX_CHARS", "14000")))
+        # Documents are processed concurrently (bounded) so multi-file autofill does not stack
+        # serially after chunk LLM waves (was: file2 only starts after file1 fully finishes).
+        self.max_concurrent_docs = max(1, int(os.getenv("AUTOFILL_MAX_CONCURRENT_DOCS", "2")))
+        # Extra narrative pass after structured extract (another OpenAI call per doc when triggered).
+        self.skip_narrative_enrichment = os.getenv(
+            "AUTOFILL_SKIP_NARRATIVE_ENRICHMENT", ""
+        ).lower() in ("1", "true", "yes")
 
     def _schema_for_field(self, field_config: Dict[str, Any]) -> Dict[str, Any]:
         field_type = (field_config or {}).get("type", "string")
@@ -295,20 +308,28 @@ class AutofillAgent(AutofillAgentPort):
 
         structured_schema = self._build_schema_for_fields(fields_to_extract)
 
-        extracted_data = []
-        for payload in documents:
-            logger.info("📄 Processing payload %s", payload.filename)
-            doc_dict = {
-                "content": payload.raw_text,
-                "type": payload.document_type.value,
-                "filename": payload.filename,
-                "content_type": payload.content_type,
-                "extraction_method": payload.extraction_method.value,
-            "metadata": payload.metadata.model_dump(exclude_none=True),
-            }
-            context = await self._extract_with_context(doc_dict, structured_schema)
-            if context:
-                extracted_data.append(context)
+        doc_sem = asyncio.Semaphore(self.max_concurrent_docs)
+
+        async def _extract_one_doc(payload: DocumentPayload) -> Optional[Dict[str, Any]]:
+            async with doc_sem:
+                logger.info("📄 Processing payload %s", payload.filename)
+                doc_dict = {
+                    "content": payload.raw_text,
+                    "type": payload.document_type.value,
+                    "filename": payload.filename,
+                    "content_type": payload.content_type,
+                    "extraction_method": payload.extraction_method.value,
+                    "metadata": payload.metadata.model_dump(exclude_none=True),
+                }
+                return await self._extract_with_context(doc_dict, structured_schema)
+
+        logger.info(
+            "Autofill run: %d document(s), up to %d concurrent extraction stage(s)",
+            len(documents),
+            self.max_concurrent_docs,
+        )
+        doc_results = await asyncio.gather(*[_extract_one_doc(p) for p in documents])
+        extracted_data = [ctx for ctx in doc_results if ctx]
 
         field_extractions: Dict[str, Dict[str, Any]] = {}
         for field in fields_to_extract:
@@ -408,10 +429,15 @@ class AutofillAgent(AutofillAgentPort):
             logger.error("LLM extraction failed for %s: %s", filename, exc, exc_info=True)
             raise
 
-        if self._needs_narrative_enrichment(extracted_data):
+        if (
+            not self.skip_narrative_enrichment
+            and self._needs_narrative_enrichment(extracted_data)
+        ):
             logger.info("📝 Running narrative enrichment for %s", filename)
             narrative_schema = self._build_schema_for_fields(self.narrative_field_ids, use_narrative_keys=True)
             await self._enrich_with_narrative_summary(content, extracted_data, extraction_context, filename, narrative_schema)
+        elif self.skip_narrative_enrichment and self._needs_narrative_enrichment(extracted_data):
+            logger.info("Skipping narrative enrichment for %s (AUTOFILL_SKIP_NARRATIVE_ENRICHMENT)", filename)
 
         return {
             "data": extracted_data,
@@ -530,6 +556,8 @@ class AutofillAgent(AutofillAgentPort):
             instructions.append(f'  - "{key}": {self._describe_type(field_type)}')
         instruction_text = "\n".join(instructions)
 
+        content_for_prompt = self._truncate_for_narrative_llm(content)
+
         prompt = f"""You are assisting with CapEx proposal preparation.
 Summarize the following narrative into key proposal details.
 Extract the following fields:
@@ -538,7 +566,7 @@ If a value cannot be determined, use null.
 Return a JSON object with only these fields.
 
 Narrative:
-{content}
+{content_for_prompt}
 """
 
         extraction_function = {
@@ -567,6 +595,16 @@ Narrative:
         extraction_prompt = self.capex_extractor.extraction_template
 
         chunks: List[str] = self._split_into_chunks(content)
+        total_split_chunks = len(chunks)
+        chunks = self._sample_chunks_for_budget(chunks)
+        if len(chunks) < total_split_chunks:
+            logger.info(
+                "📉 Using %d of %d text chunks for %s (AUTOFILL_MAX_CHUNKS_TO_PROCESS=%d)",
+                len(chunks),
+                total_split_chunks,
+                filename,
+                self.max_chunks_to_process,
+            )
 
         merged: Dict[str, Any] = {}
         conflicts: set[str] = set()
@@ -595,11 +633,15 @@ Narrative:
                 return self._extract_parsed_result(response, filename)
 
         tasks = [asyncio.create_task(_process_chunk(idx, chunk)) for idx, chunk in enumerate(chunks)]
-        for idx, task in enumerate(tasks):
-            try:
-                parsed = await task
-            except Exception as exc:
-                logger.warning(f"Chunk {idx} failed for {filename}: {exc}")
+        chunk_results = await asyncio.gather(*tasks, return_exceptions=True)
+        logger.info(
+            "Chunk LLM wave finished for %s (%d chunk call(s)); merging",
+            filename,
+            len(chunks),
+        )
+        for idx, parsed in enumerate(chunk_results):
+            if isinstance(parsed, Exception):
+                logger.warning(f"Chunk {idx} failed for {filename}: {parsed}")
                 parsed = {}
             merged, new_conflicts = self._merge_extractions(merged, parsed)
             conflicts.update(new_conflicts)
@@ -670,6 +712,30 @@ Narrative:
             chunks[-1] += "\n\n[... further pages truncated ...]"
 
         return chunks
+
+    def _sample_chunks_for_budget(self, chunks: List[str]) -> List[str]:
+        """When split count exceeds max_chunks_to_process, keep an evenly spaced sample (head/mid/tail)."""
+        n = len(chunks)
+        limit = self.max_chunks_to_process
+        if n <= limit:
+            return chunks
+        if limit == 1:
+            return [chunks[0]]
+        indices = sorted({int(round(i * (n - 1) / (limit - 1))) for i in range(limit)})
+        return [chunks[i] for i in indices]
+
+    def _truncate_for_narrative_llm(self, content: str) -> str:
+        """Single-shot narrative prompt; avoid megabyte documents dominating latency/timeouts."""
+        cap = self.narrative_max_chars
+        if len(content) <= cap:
+            return content
+        overlap = 120
+        half = max(500, (cap - overlap) // 2)
+        return (
+            content[:half]
+            + "\n\n[... middle of document omitted for extraction speed ...]\n\n"
+            + content[-half:]
+        )
 
     def _merge_extractions(self, base: Dict[str, Any], incoming: Dict[str, Any]) -> Tuple[Dict[str, Any], set]:
         """Shallow merge two extraction dicts; flag conflicts."""
