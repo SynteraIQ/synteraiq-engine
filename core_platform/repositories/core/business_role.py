@@ -354,4 +354,3 @@ class BusinessRoleRepository(BaseRepository[BusinessRole]):
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
-

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from core_platform.config import settings
 from core_platform.services.base_service import BaseService
 from core_platform.services.email_service import EmailService
+from core_platform.services.teams_service import TeamsService
 from core_platform.services.notification_service import NotificationService
 from core_platform.repositories.core.user_notification_preferences import UserNotificationPreferencesRepository
 from core_platform.repositories.core.user import UserRepository
@@ -93,6 +94,7 @@ class NotificationDispatcher(BaseService):
 
         # Initialize services
         self.email_service = EmailService(session=session)
+        self.teams_service = TeamsService(session=session)
         self.notification_service = NotificationService(session=session)
 
         # Initialize repositories

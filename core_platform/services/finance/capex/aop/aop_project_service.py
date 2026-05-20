@@ -791,7 +791,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
         fiscal_year_filter: Optional[int] = None,
         department_id: Optional[UUID] = None,
         department_ids: Optional[List[UUID]] = None,
-        exclude_draft: bool = False,
     ) -> ServiceResult[Dict[str, Any]]:
         """
         Get aggregated insights for projects.
@@ -812,7 +811,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
             department_ids: Filter by multiple department UUIDs (e.g. user's accessible set)
             status_filter: Optional status filter
             fiscal_year_filter: When set, aggregates only that fiscal year's rows per project
-            exclude_draft: When True, omit projects whose status is draft from all rollups
 
         Returns:
             ServiceResult with aggregated data (raw numbers, no formatting)
@@ -838,12 +836,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                     pass
 
             projects = await self._project_repo.list_by_account(**list_kw)
-
-            if exclude_draft:
-                projects = [
-                    p for p in projects
-                    if (getattr(p, "status", None) or "").lower() != "draft"
-                ]
 
             if not projects:
                 return ServiceResult.success_result(
@@ -1892,7 +1884,6 @@ class AOPProjectService(BaseService, SafeUpdateMixin):
                 "nature": project.nature,
                 "priority": project.priority,
                 "status": project.status,
-                "status_label": (project.status or "draft").replace("_", " ").title(),
                 "fiscal_year": project.fiscal_year,
                 # 🆕 Additional fields for complete display
                 "category": project.category,
