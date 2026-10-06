@@ -3,7 +3,7 @@ Authentication MVP contracts - Phase 1 only.
 """
 
 from __future__ import annotations
-from typing import Optional, List
+from typing import Literal, Optional, List
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
@@ -25,6 +25,15 @@ class LoginRequest(BaseRequest):
         if not re.match(email_regex, v):
             raise ValueError('Invalid email format')
         return v.lower()
+
+
+class GoogleAuthRequest(BaseRequest):
+    """Google Identity Services credential exchange for Family Safety."""
+
+    credential: str = Field(..., min_length=20)
+    intent: Literal["sign_in", "sign_up"]
+    household_name: Optional[str] = Field(None, min_length=2, max_length=100)
+    invitation_token: Optional[str] = Field(None, min_length=20, max_length=200)
 
 
 class UserInfo(BaseModel):

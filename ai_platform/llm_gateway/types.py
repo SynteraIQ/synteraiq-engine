@@ -122,6 +122,7 @@ class LLMExecutorRequest:
 
     task_type: str
     prompt: Optional[str] = None
+    system_prompt: Optional[str] = None
     template_name: Optional[str] = None
     template_vars: Optional[Dict[str, Any]] = None
     context: Optional[Dict[str, Any]] = None

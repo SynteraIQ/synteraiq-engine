@@ -131,6 +131,9 @@ class AccountService(BaseService):
         *,
         email: str,
         password: Optional[str] = None,  # Optional for SSO users
+        account_type: Optional[str] = None,
+        account_name: Optional[str] = None,
+        account_settings: Optional[Dict[str, Any]] = None,
         first_name: Optional[str] = None,
         last_name: Optional[str] = None,
         country: Optional[str] = None,
@@ -177,7 +180,14 @@ class AccountService(BaseService):
             base = re.sub(r"[^a-z0-9-]", "-", value.lower()).strip("-")
             return base or "account"
 
-        if is_corporate:
+        if account_type is not None:
+            account_type = account_type.strip().lower()
+            if account_type not in {"individual", "business", "enterprise", "demo"}:
+                raise ValueError("Unsupported account type")
+            account_name = (account_name or "Personal").strip()
+            base_slug = f"{_sanitize_slug(account_name)}-{secrets.token_hex(3)}"
+            account_name = account_name[:255]
+        elif is_corporate:
             base_slug = _sanitize_slug(domain.split(".")[0])
             account_type = "business"
             account_name = base_slug.capitalize()
@@ -241,7 +251,7 @@ class AccountService(BaseService):
                     max_workspaces=10,
                     max_users=50,
                     ui_labels={},
-                    settings={},
+                    settings=account_settings or {},
                     config={}
                 )
                 logger.info(f"✅ Account created successfully: ID={account.id}, slug={account.slug}")

@@ -4,6 +4,7 @@ SynteraIQ API Gateway - Production Main
 
 import logging
 import logging.handlers
+import json
 import os
 import subprocess
 import sys
@@ -80,6 +81,10 @@ from api_gateway.routers.core.account_membership import router as account_member
 from api_gateway.routers.core.settings import router as settings_router
 from api_gateway.routers.core.audit import router as audit_router
 from api_gateway.routers.core.playbook import router as playbook_router
+from api_gateway.routers.core.family_safety_setup import router as family_safety_setup_router
+from api_gateway.routers.core.family_invitation import router as family_invitation_router
+from api_gateway.routers.core.agent_catalog import router as agent_catalog_router
+from api_gateway.routers.core.family_safety_demo import router as family_safety_demo_router
 from api_gateway.routers.core.business_role import router as business_role_router, role_map_router
 # from api_gateway.routers.core.notification_test import router as notification_test_router
 
@@ -486,11 +491,33 @@ else:
     logger.info("⚠️  Rate limiting disabled - ensure proxy/CDN handles it")
 
 # 8. CORS - Only for development (should be handled by proxy in production)
-enable_cors = os.getenv("ENABLE_CORS", "false").lower() == "true"
+enable_cors = any(
+    os.getenv(flag, "").strip().lower() == "true"
+    for flag in ("ENABLE_CORS", "ENABLE_CORS_MIDDLEWARE")
+)
 
 if enable_cors:
     # Development CORS settings
-    allowed_origins = os.getenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001").split(",")
+    configured_origins = os.getenv(
+        "CORS_ORIGINS",
+        os.getenv(
+            "CORS_ALLOW_ORIGINS",
+            '["http://localhost:3000", "http://localhost:3001", "http://localhost:3002"]',
+        ),
+    )
+    try:
+        parsed_origins = json.loads(configured_origins)
+        allowed_origins = (
+            parsed_origins
+            if isinstance(parsed_origins, list)
+            else [str(parsed_origins)]
+        )
+    except json.JSONDecodeError:
+        allowed_origins = [
+            origin.strip()
+            for origin in configured_origins.split(",")
+            if origin.strip()
+        ]
 
     app.add_middleware(
         CORSMiddleware,
@@ -606,6 +633,10 @@ app.include_router(account_membership_router, prefix=f"{API_V1_STR}/core")
 app.include_router(settings_router,   prefix=f"{API_V1_STR}")
 app.include_router(audit_router,      prefix=f"{API_V1_STR}/core")
 app.include_router(playbook_router,   prefix=f"{API_V1_STR}")
+app.include_router(family_safety_setup_router, prefix=API_V1_STR)
+app.include_router(family_invitation_router, prefix=API_V1_STR)
+app.include_router(agent_catalog_router, prefix=API_V1_STR)
+app.include_router(family_safety_demo_router, prefix=API_V1_STR)
 app.include_router(business_role_router, prefix=f"{API_V1_STR}/core")
 app.include_router(role_map_router,   prefix=f"{API_V1_STR}/core")
 # app.include_router(notification_test_router, prefix=f"{API_V1_STR}/core")  # Test endpoints

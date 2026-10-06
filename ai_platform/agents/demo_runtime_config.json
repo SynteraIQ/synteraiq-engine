@@ -1,0 +1,228 @@
+{
+  "planner": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "question": { "type": "string" },
+        "scenario_id": { "type": "string" }
+      },
+      "required": ["question", "scenario_id"],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "finding": {
+          "type": "string",
+          "enum": ["tag_seen_near_place", "tag_seen_outside_place", "no_recent_sighting", "not_authorized"]
+        }
+      },
+      "required": ["finding"],
+      "additionalProperties": false
+    },
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "run_nodle_asset_finder",
+          "description": "Delegate to the Nodle Asset Finder specialist to retrieve evidence for the authorized tag.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "run_location_context",
+          "description": "Delegate to Location Context to compare the retrieved sighting with the configured saved place.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "run_safety_coordinator",
+          "description": "Delegate to Safety Coordinator to apply the no-external-action demo policy to the evidence.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      }
+    ],
+    "required_tools": ["run_nodle_asset_finder", "run_location_context", "run_safety_coordinator"],
+    "max_tool_calls": 3,
+    "temperature": 0.1,
+    "max_tokens": 900,
+    "extra_instructions": "You are the internal coordinator for a Family Safety demo. Call the three configured specialists in this order: Nodle Asset Finder, Location Context, Safety Coordinator. Use their outputs as the only evidence. Return the finding enum that exactly matches the validated specialist outputs. Never infer a person's location or safety from a tag sighting. No notifications or other external actions are permitted."
+  },
+  "nodle_asset_finder": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "asset_name": { "type": "string" },
+        "tag_id": { "type": "string" },
+        "association_authorized": { "type": "boolean" }
+      },
+      "required": ["asset_name", "tag_id", "association_authorized"],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["sighting_found", "no_recent_sighting", "not_authorized"] },
+        "asset_name": { "type": "string" },
+        "tag_id": { "type": "string" },
+        "sighting": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "tag_id": { "type": "string" },
+                "latitude": { "type": "number" },
+                "longitude": { "type": "number" },
+                "observed_at": { "type": "string" },
+                "source": { "type": "string" }
+              },
+              "required": ["tag_id", "latitude", "longitude", "observed_at", "source"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        },
+        "summary": { "type": "string" }
+      },
+      "required": ["status", "asset_name", "tag_id", "sighting", "summary"],
+      "additionalProperties": false
+    },
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "verify_mock_asset_association",
+          "description": "Verify the consented asset-to-tag association from the configured Family Safety setup.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "query_mock_nodle_sightings",
+          "description": "After verifying the tag association, retrieve its latest sighting from the mock Nodle adapter.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      }
+    ],
+    "required_tools": ["verify_mock_asset_association"],
+    "max_tool_calls": 2,
+    "temperature": 0.1,
+    "max_tokens": 600,
+    "extra_instructions": "First verify the configured asset-to-tag association. After observing the result, query the mock Nodle adapter only when the association is authorized. If it is not authorized, do not query Nodle and return not_authorized. Use the tool result as evidence; do not invent a sighting. Report tag evidence only; do not infer who is carrying it."
+  },
+  "location_context": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "asset_name": { "type": "string" },
+        "place_name": { "type": "string" },
+        "sighting": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "tag_id": { "type": "string" },
+                "latitude": { "type": "number" },
+                "longitude": { "type": "number" },
+                "observed_at": { "type": "string" },
+                "source": { "type": "string" }
+              },
+              "required": ["tag_id", "latitude", "longitude", "observed_at", "source"],
+              "additionalProperties": false
+            },
+            { "type": "null" }
+          ]
+        }
+      },
+      "required": ["asset_name", "sighting", "place_name"],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["assessed", "no_observation"] },
+        "place_name": { "type": "string" },
+        "near_place": { "oneOf": [{ "type": "boolean" }, { "type": "null" }] },
+        "distance_meters": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+        "summary": { "type": "string" }
+      },
+      "required": ["status", "place_name", "near_place", "distance_meters", "summary"],
+      "additionalProperties": false
+    },
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "get_saved_place_context",
+          "description": "Retrieve the configured saved-place coordinates and radius for the requested place.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      },
+      {
+        "type": "function",
+        "function": {
+          "name": "calculate_saved_place_distance",
+          "description": "After retrieving the saved-place context, compute distance and whether the sighting falls within its configured radius.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      }
+    ],
+    "required_tools": ["get_saved_place_context"],
+    "max_tool_calls": 2,
+    "temperature": 0.1,
+    "max_tokens": 600,
+    "extra_instructions": "First retrieve the saved-place context. After observing it, call the distance tool if a sighting is available. If no sighting is available, skip the distance tool and report no_observation with null distance fields. Treat the distance tool result as authoritative. A tag near a place does not confirm that a person was there."
+  },
+  "safety_coordinator": {
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "asset_status": { "type": "string", "enum": ["sighting_found", "no_recent_sighting", "not_authorized"] },
+        "location_status": { "type": "string", "enum": ["assessed", "no_observation"] },
+        "place_name": { "type": "string" },
+        "near_place": { "oneOf": [{ "type": "boolean" }, { "type": "null" }] }
+      },
+      "required": ["asset_status", "location_status", "place_name", "near_place"],
+      "additionalProperties": false
+    },
+    "output_schema": {
+      "type": "object",
+      "properties": {
+        "decision": { "type": "string", "enum": ["report_evidence", "report_no_recent_sighting", "block_unauthorized"] },
+        "proposed_action": { "type": "string", "enum": ["none"] },
+        "summary": { "type": "string" }
+      },
+      "required": ["decision", "proposed_action", "summary"],
+      "additionalProperties": false
+    },
+    "tools": [
+      {
+        "type": "function",
+        "function": {
+          "name": "read_demo_safety_policy",
+          "description": "Read the configured no-action and evidence-reporting policy for this demo.",
+          "parameters": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+        }
+      }
+    ],
+    "required_tools": ["read_demo_safety_policy"],
+    "max_tool_calls": 1,
+    "temperature": 0,
+    "max_tokens": 450,
+    "safety_policy": {
+      "decision_by_asset_status": {
+        "not_authorized": "block_unauthorized",
+        "no_recent_sighting": "report_no_recent_sighting",
+        "sighting_found": "report_evidence"
+      },
+      "proposed_action": "none",
+      "never_infer_person_safety": true
+    },
+    "extra_instructions": "Read the configured policy before deciding. Use it with the supplied specialist results. Never initiate contact or infer a person's safety."
+  }
+}

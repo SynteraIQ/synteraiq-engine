@@ -153,6 +153,9 @@ class Settings(BaseSettings):
     # Optional: enable POST /auth/verify-credentials (read-only credential check, no token). Default off.
     LDAP_VERIFY_CREDENTIALS_ENABLED: bool = os.getenv("LDAP_VERIFY_CREDENTIALS_ENABLED", "false").lower() == "true"
 
+    # Google Identity Services audience used to verify sign-in credentials.
+    GOOGLE_OAUTH_CLIENT_ID: str = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+
     # Connect IQ Integration Platform
     CONNECT_IQ_ENABLED: bool = os.getenv("CONNECT_IQ_ENABLED", "true").lower() == "true"
     
@@ -167,6 +170,8 @@ class Settings(BaseSettings):
     AZURE_EMAIL_FROM_ADDRESS: str = os.getenv("AZURE_EMAIL_FROM_ADDRESS", "no-reply@synteraiq.com")
 
     FRONTEND_BASE_URL: Optional[str] = os.getenv("FRONTEND_BASE_URL", "http://localhost:3000")
+    FAMILY_SAFETY_BASE_URL: str = os.getenv("FAMILY_SAFETY_BASE_URL", "http://localhost:3002")
+    FAMILY_INVITATION_EXPIRY_HOURS: int = int(os.getenv("FAMILY_INVITATION_EXPIRY_HOURS", "168"))
 
     # Knowledge assistant playbook: list/get/seed visibility (align with UI NEXT_PUBLIC_SHOW_KNOWLEDGE_ASSISTANT)
     SHOW_KNOWLEDGE_ASSISTANT: bool = os.getenv("SHOW_KNOWLEDGE_ASSISTANT", "").strip().lower() in (

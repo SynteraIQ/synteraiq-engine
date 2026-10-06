@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_gateway.contracts.v1.core.auth import (
     DirectPasswordResetRequest,
+    GoogleAuthRequest,
     LoginRequest,
     PasswordResetConfirmRequest,
     PasswordResetRequest,
@@ -43,6 +44,7 @@ from api_gateway.validators.core import AuthValidator
 from core_platform.config import settings
 from core_platform.db.async_session import get_async_session
 from core_platform.services.auth_service import AuthService
+from core_platform.services.google_auth_service import GoogleAuthError, GoogleAuthService
 from core_platform.services.ldap_service import verify_credentials as ldap_verify_credentials
 from core_platform.services.core.user_service import UserService
 from core_platform.services.core.user_context_service import UserContextService
@@ -59,6 +61,37 @@ security = HTTPBearer()
 # ============================================================================
 # Auth Endpoints
 # ============================================================================
+
+
+@router.post(
+    "/google",
+    summary="Sign in or sign up with Google",
+    description="Verify a Google Identity Services credential and issue a platform session for Family Safety.",
+)
+@limiter.limit("10 per minute")
+async def google_auth(
+    request: Request,
+    request_body: GoogleAuthRequest,
+    session: AsyncSession = Depends(get_async_session),
+) -> Dict[str, Any]:
+    try:
+        return await GoogleAuthService(session).authenticate(
+            credential=request_body.credential,
+            intent=request_body.intent,
+            household_name=request_body.household_name,
+            invitation_token=request_body.invitation_token,
+        )
+    except GoogleAuthError as exc:
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={"message": str(exc), "code": exc.code},
+        ) from exc
+    except Exception as exc:
+        logger.error("Google authentication failed unexpectedly", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": "Google sign-in could not be completed.", "code": "GOOGLE_AUTH_FAILED"},
+        ) from exc
 
 @router.post(
     "/login",
@@ -628,5 +661,3 @@ async def direct_password_reset(
                 "code": "RESET_ERROR"
             }
         )
-
-

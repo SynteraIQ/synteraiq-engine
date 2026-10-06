@@ -19,6 +19,9 @@ from .notification_types import (
     NOTIFICATION_TYPE_PRIORITY,
 )
 from .user_notification_preferences import UserNotificationPreferences
+from .oauth_identity import OAuthIdentity
+from .family_saved_place import FamilySavedPlace
+from .family_invitation import FamilyInvitation
 
 __all__ = [
     "Account",
@@ -39,4 +42,7 @@ __all__ = [
     "NOTIFICATION_TYPE_CATEGORY",
     "NOTIFICATION_TYPE_PRIORITY",
     "UserNotificationPreferences",
+    "OAuthIdentity",
+    "FamilySavedPlace",
+    "FamilyInvitation",
 ]

@@ -67,9 +67,13 @@ class ChatSimpleGateway:
             max_tokens = ctx.get("max_tokens", DEFAULT_MAX_TOKENS.get(task, 500))
             temperature = ctx.get("temperature", DEFAULT_TEMPERATURES.get(task, 0.5))
 
-            messages: list[LLMMessage] = [LLMMessage(role="user", content=prompt)]
+            messages: list[LLMMessage] = []
+            if request.system_prompt:
+                messages.append(LLMMessage(role="system", content=request.system_prompt))
+            messages.append(LLMMessage(role="user", content=prompt))
             llm_request = LLMRequest(
                 messages=messages,
+                system_prompt=request.system_prompt,
                 model=None,
                 temperature=temperature,
                 max_tokens=max_tokens,
@@ -98,6 +102,14 @@ class ChatSimpleGateway:
             return {
                 "success": True,
                 "content": response.content,
+                "function_call": (
+                    {
+                        "name": response.function_call.name,
+                        "arguments": response.function_call.arguments,
+                    }
+                    if response.function_call
+                    else None
+                ),
                 "parsed": None,
                 "model": response.model,
                 "provider": response.provider,

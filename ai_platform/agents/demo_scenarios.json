@@ -1,0 +1,34 @@
+{
+  "backpack_seen_near_school": {
+    "is_default": true,
+    "question": "Was Maya's backpack seen near school?",
+    "asset_name": "Maya's backpack",
+    "tag_id": "demo-backpack-tag-01",
+    "asset_mapping_authorized": true,
+    "place": {
+      "name": "School",
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "radius_meters": 350
+    },
+    "sighting": {
+      "latitude": 37.7752,
+      "longitude": -122.4196,
+      "minutes_before_run": 3,
+      "source": "Mock Nodle network"
+    }
+  },
+  "no_recent_sighting": {
+    "question": "Was Maya's backpack seen near school?",
+    "asset_name": "Maya's backpack",
+    "tag_id": "demo-backpack-tag-01",
+    "asset_mapping_authorized": true,
+    "place": {
+      "name": "School",
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "radius_meters": 350
+    },
+    "sighting": null
+  }
+}

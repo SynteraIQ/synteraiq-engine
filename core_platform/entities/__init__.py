@@ -16,6 +16,9 @@ from .enums import (
 # Core entities
 from .core.account import Account
 from .core.user import User
+from .core.oauth_identity import OAuthIdentity
+from .core.family_saved_place import FamilySavedPlace
+from .core.family_invitation import FamilyInvitation
 from .core.workspace import Workspace
 from .core.department import Department
 
@@ -50,7 +53,7 @@ __all__ = [
     "ContentBlobKind", "DocumentType", "Domain", "ProcessKind", "ContactRole",
     "ReviewDecision", "ReviewStatus", "QueryFeedback",
     # Core entities
-    "Account", "User", "Workspace", "Department",
+    "Account", "User", "OAuthIdentity", "FamilySavedPlace", "FamilyInvitation", "Workspace", "Department",
     # Memberships
     "AccountMembership", "WorkspaceMembership",
     # RBAC
